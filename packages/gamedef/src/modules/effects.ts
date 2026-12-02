@@ -924,7 +924,7 @@ export const CustomEffectSchema = z
 /**
  * Temporarily override the visibility of pieces for specific players.
  * Does NOT move pieces or change face state — the override persists until an explicit
- * 'hide' effect or the end of the enclosing action.
+ * 'hide' effect or until the piece is moved.
  *
  * Use for: peek actions (view top card), challenge reveals (show all dice to everyone),
  * opponent hand inspections, and any case where pieces need to be visible temporarily.
@@ -963,7 +963,7 @@ export const RevealEffectSchema = z
   })
   .describe(
     "Temporarily overrides piece visibility for specific players without moving pieces. " +
-      "The reveal persists until an explicit 'hide' effect or the enclosing action completes. " +
+      "The reveal persists until an explicit 'hide' effect or the piece is moved. " +
       "Use for peek actions, challenge reveals, and hand inspections.",
   );
 
