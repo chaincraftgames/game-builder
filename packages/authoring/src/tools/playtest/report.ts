@@ -393,6 +393,8 @@ function formatChange(change: StateChangeEvent): string {
         return `hide ${change.pieceId}`;
       case "inventory:shuffled":
         return `shuffle ${inventoryName(change.inventory)}`;
+      case "inventory:top-changed":
+        return `top of ${inventoryName(change.inventory)} is ${change.pieceId === null ? "empty" : pieceName(change.pieceId)}`;
       case "state:property-changed":
         return `set ${change.scope === "game" ? "game" : change.playerId}.${change.property} = ${formatValue(change.newValue)} (was ${formatValue(change.oldValue)})`;
     }

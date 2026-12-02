@@ -320,7 +320,8 @@ export const InventoryVisibilitySchema = z
   .describe(
     "Controls which players can see the identity of pieces in this inventory. " +
       "'always': all pieces visible to all players. " +
-      "'top-revealed': only the top piece is visible; others are hidden. Stack-only. " +
+      "'top-revealed': only the top piece is visible, regardless of face; buried pieces stay hidden. Stack-only. " +
+      "Use 'always' for face-up piles every player may browse, and 'never' with countVisibility for face-down piles. " +
       "'revealed': visible when the containing piece is face-up; hidden when face-down. " +
       "'owner': only the owning player can see the pieces. " +
       "'never': pieces invisible to all players (engine-internal use only). " +

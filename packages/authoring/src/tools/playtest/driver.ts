@@ -321,7 +321,11 @@ function viewFinalState(
     Object.fromEntries(
       Object.entries(inventories).map(([id, inv]) => [
         id,
-        !("redacted" in inv) ? pieceCount(inv) : inv.redacted === "hidden" ? "hidden" : inv.count,
+        !("redacted" in inv)
+          ? pieceCount(inv)
+          : inv.redacted === "hidden"
+            ? "hidden"
+            : (inv.count ?? "hidden"),
       ]),
     );
   // The runtime projection omits computed properties, so apply the common rules here: shown unless private to another player.
