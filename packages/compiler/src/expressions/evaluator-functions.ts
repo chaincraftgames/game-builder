@@ -7,6 +7,9 @@
 //   all(collection, predicate)
 //   any(collection, predicate)
 //   if(condition, then, else)
+//   abs(x)
+//   min(a, b, ...)
+//   max(a, b, ...)
 // A collection is `players` or an inventory path like actor.inventory.hand.
 // ---------------------------------------------------------------------------
 
@@ -23,7 +26,7 @@ import { InternalFn } from "#compiler/expressions/evaluator.js";
 type CompileFn = (node: Expr) => InternalFn;
 
 /** Every function an expression may call; the authoring docs list these. */
-export const EXPRESSION_FUNCTIONS = ["count", "sum", "all", "any", "if"] as const;
+export const EXPRESSION_FUNCTIONS = ["count", "sum", "all", "any", "if", "abs", "min", "max"] as const;
 export type ExpressionFunction = (typeof EXPRESSION_FUNCTIONS)[number];
 
 function isExpressionFunction(fn: string): fn is ExpressionFunction {
@@ -45,6 +48,10 @@ export function compileCall(
   switch (fn) {
     case "if":
       return compileIf(args, compile);
+    case "abs":
+    case "min":
+    case "max":
+      return compileNumeric(fn, args, compile);
     case "count":
     case "sum":
     case "all":
@@ -208,6 +215,38 @@ function compileAggregator(
 } 
 
 // #endregion Aggregator Functions
+
+// #region Numeric Functions
+
+function requireNumber(fn: string, value: unknown): number {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    throw new ExpressionError(
+      `${fn}() argument is not a number (got ${value === undefined ? "undefined" : JSON.stringify(value)})`,
+      0,
+      undefined,
+      "expression-not-a-number",
+    );
+  }
+  return value;
+}
+
+function compileNumeric(fn: "abs" | "min" | "max", args: Expr[], compile: CompileFn): InternalFn {
+  if (fn === "abs") {
+    if (args.length !== 1) {
+      throw new ExpressionError(`abs() expects exactly 1 argument, got ${args.length}`, 0);
+    }
+    const argFn = compile(args[0]);
+    return (ctx) => Math.abs(requireNumber(fn, argFn(ctx)));
+  }
+  if (args.length < 2) {
+    throw new ExpressionError(`${fn}() expects at least 2 arguments, got ${args.length}`, 0);
+  }
+  const argFns = args.map(compile);
+  const pick = fn === "min" ? Math.min : Math.max;
+  return (ctx) => pick(...argFns.map((f) => requireNumber(fn, f(ctx))));
+}
+
+// #endregion Numeric Functions
 
 function compileIf(args: Expr[], compile: CompileFn): InternalFn {
   if (args.length !== 3) {

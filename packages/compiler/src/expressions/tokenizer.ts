@@ -3,7 +3,7 @@
 //
 // Scans an infix expression string into a flat token array. Tokens:
 //   number, string, boolean, ident, dot, lparen, rparen, comma,
-//   compare (== != >= <= > <), and, or, not, plus, minus, star, slash, eof
+//   compare (== != >= <= > <), and, or, not, plus, minus, star, slash, percent, eof
 // ---------------------------------------------------------------------------
 
 import { ExpressionError } from './types.js';
@@ -25,6 +25,7 @@ export type TokenKind =
   | 'minus'
   | 'star'
   | 'slash'
+  | 'percent'
   | 'eof';
 
 export interface Token {
@@ -78,6 +79,7 @@ export function tokenize(input: string): Token[] {
     if (ch === '+') { tokens.push({ kind: 'plus', value: '+', pos }); i++; continue; }
     if (ch === '*') { tokens.push({ kind: 'star', value: '*', pos }); i++; continue; }
     if (ch === '/') { tokens.push({ kind: 'slash', value: '/', pos }); i++; continue; }
+    if (ch === '%') { tokens.push({ kind: 'percent', value: '%', pos }); i++; continue; }
 
     // Minus: negative number literal vs subtraction operator
     if (ch === '-') {

@@ -9,7 +9,7 @@
 //   not_expr       → 'not' not_expr | comparison
 //   comparison     → additive (compare_op additive)?
 //   additive       → multiplicative (('+' | '-') multiplicative)*
-//   multiplicative → primary (('*' | '/') primary)*
+//   multiplicative → primary (('*' | '/' | '%') primary)*
 //   primary        → literal | call | path | '(' expression ')'
 //   call           → IDENT '(' args? ')'
 //   path           → IDENT ('.' IDENT)*
@@ -96,7 +96,7 @@ class Parser {
 
   private multiplicative(): Expr {
     let left = this.primary();
-    while (this.isAt('star') || this.isAt('slash')) {
+    while (this.isAt('star') || this.isAt('slash') || this.isAt('percent')) {
       const op = this.current().value as ArithOp;
       this.advance();
       const right = this.primary();

@@ -255,12 +255,98 @@ describe('arithmetic', () => {
     expect(compileExpression(input)(ctx)).toBe(expected);
   });
 
-  it('division by zero returns 0', () => {
-    expect(compileExpression('10 / 0')(makeCtx())).toBe(0);
+  it('division by zero throws expression-not-a-number', () => {
+    const fn = compileExpression('10 / 0');
+    expect(() => fn(makeCtx())).toThrow(ExpressionError);
+    expect(() => fn(makeCtx())).toThrow(expect.objectContaining({ code: 'expression-not-a-number' }));
   });
 
   it('arithmetic in comparison', () => {
     expect(compilePredicate('actor.property.score + 1 >= 3')(ctx)).toBe(true);
+  });
+});
+
+describe('modulo', () => {
+  const ctx = makeCtx();
+
+  it.each([
+    ['7 % 3', 1],
+    ['6 % 3', 0],
+    ['-1 % 6', 5],
+    ['-7 % 3', 2],
+    ['7 % -3', -2],
+    ['actor.property.score % 2', 0],
+    ['(0 - 1 + 6) % 6', 5],
+    ['2 + 7 % 3', 3],
+    ['10 / 2 % 3', 2],
+    ['2 * 7 % 4', 2],
+  ])('%s → %p', (input, expected) => {
+    expect(compileExpression(input)(ctx)).toBe(expected);
+  });
+
+  it.each(['7 % 0', '7 % (game.property.tricksPlayed - 3)'])('modulo by zero throws expression-not-a-number: %s', (input) => {
+    const fn = compileExpression(input);
+    expect(() => fn(ctx)).toThrow(ExpressionError);
+    expect(() => fn(ctx)).toThrow(expect.objectContaining({ code: 'expression-not-a-number' }));
+  });
+});
+
+describe('abs()', () => {
+  const ctx = makeCtx();
+
+  it.each([
+    ['abs(5)', 5],
+    ['abs(-5)', 5],
+    ['abs(0)', 0],
+    ['abs(game.property.tricksPlayed - 10)', 7],
+    ['abs(actor.property.score) + 1', 3],
+  ])('%s → %p', (input, expected) => {
+    expect(compileExpression(input)(ctx)).toBe(expected);
+  });
+
+  it.each(['abs()', 'abs(1, 2)'])('rejects arity: %s', (input) => {
+    expect(() => compileExpression(input)).toThrow(ExpressionError);
+    expect(() => compileExpression(input)).toThrow('exactly 1 argument');
+  });
+
+  it.each([
+    ['a string', 'abs("x")'],
+    ['a missing property', 'abs(game.property.nonexistent)'],
+    ['a boolean', 'abs(true)'],
+  ])('throws expression-not-a-number for %s', (_label, input) => {
+    const fn = compileExpression(input);
+    expect(() => fn(ctx)).toThrow(expect.objectContaining({ code: 'expression-not-a-number' }));
+  });
+});
+
+describe('min() and max()', () => {
+  const ctx = makeCtx();
+
+  it.each([
+    ['min(3, 7)', 3],
+    ['max(3, 7)', 7],
+    ['min(3, 7, -2, 5)', -2],
+    ['max(3, 7, -2, 5)', 7],
+    ['min(actor.property.score, 5)', 2],
+    ['max(0, actor.property.score - 5)', 0],
+    ['max(abs(-4), 3)', 4],
+  ])('%s → %p', (input, expected) => {
+    expect(compileExpression(input)(ctx)).toBe(expected);
+  });
+
+  it.each(['min()', 'min(1)', 'max()', 'max(1)'])('rejects arity: %s', (input) => {
+    expect(() => compileExpression(input)).toThrow(ExpressionError);
+    expect(() => compileExpression(input)).toThrow('at least 2 arguments');
+  });
+
+  it.each([
+    ['min(1, "x")'],
+    ['max("x", 1)'],
+    ['min(1, game.property.nonexistent)'],
+    ['max(1, 2, true)'],
+  ])('throws expression-not-a-number for %s', (input) => {
+    const fn = compileExpression(input);
+    expect(() => fn(ctx)).toThrow(expect.objectContaining({ code: 'expression-not-a-number' }));
   });
 });
 

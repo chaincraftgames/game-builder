@@ -31,6 +31,18 @@ const FUNCTION_DOCS: Record<ExpressionFunction, { signature: string; description
     signature: "if(condition, then, else)",
     description: "Evaluates to `then` when `condition` is true, otherwise `else`. Exactly three arguments.",
   },
+  abs: {
+    signature: "abs(x)",
+    description: "Absolute value. Exactly one argument; a non-number is an error.",
+  },
+  min: {
+    signature: "min(a, b, ...)",
+    description: "Smallest of two or more numbers; a non-number is an error.",
+  },
+  max: {
+    signature: "max(a, b, ...)",
+    description: "Largest of two or more numbers; a non-number is an error.",
+  },
 };
 
 /** Expressions shown on the page; the tests parse each one. */
@@ -43,6 +55,10 @@ export const EXPRESSION_EXAMPLES: readonly string[] = [
   "count(actor.inventory.hand, piece.property.value == target.property.value) == 4",
   "input.spell.property.cost <= actor.property.mana",
   "if(actor.property.coins > 0, actor.property.coins * 2, 0)",
+  "abs(source.property.col - target.property.col) <= 1",
+  "max(0, actor.property.hp - game.property.damage) == 0",
+  "min(actor.property.coins, 3) >= 3",
+  "(actor.property.facing + 5) % 6 == 0",
   "not (game.property.round == 1 or game.property.round == 2)",
 ];
 
@@ -53,7 +69,7 @@ const PRECEDENCE: readonly { operators: string; note: string }[] = [
   { operators: "`not`", note: "prefix; applies to a whole comparison, so `not a == b` is `not (a == b)`" },
   { operators: "`==` `!=` `<` `<=` `>` `>=`", note: "at most one per comparison; `a < b < c` is a syntax error, write `a < b and b < c`" },
   { operators: "`+` `-`", note: "left to right" },
-  { operators: "`*` `/`", note: "left to right" },
+  { operators: "`*` `/` `%`", note: "left to right; `%` is mathematical modulo (the result takes the divisor's sign, so `-1 % 6` is `5`); `/` and `%` by 0 are errors" },
 ];
 
 /** The expression reference as markdown. */

@@ -144,6 +144,12 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  *   `any(players, player.property.roundsWon >= 5)`
  * - `if(cond, a, b)` — `a` when `cond` is true, otherwise `b`; only the chosen branch is evaluated:
  *   `if(actor.property.shielded, 0, game.property.damage)`
+ * - `abs(x)` — absolute value: `abs(input.a - input.b)`
+ * - `min(a, b, ...)`, `max(a, b, ...)` — smallest / largest of two or more numbers:
+ *   `max(0, actor.property.hp - 3)`
+ *
+ * Arithmetic operators are `+ - * / %`. `%` is mathematical modulo (the result takes the divisor's
+ * sign, so `-1 % 6 == 5`); `/` and `%` by zero are errors.
  *
  * Aggregators nest. Total sixes across every player's cup:
  * `sum(players, count(player.inventory.cup, piece.faceValue == 6))`
@@ -181,7 +187,7 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  */
 export const ConditionExpressionSchema = z.string().describe(
   "An infix condition expression compiled to a TypeScript predicate by the game compiler. " +
-    "Operators: >, >=, <, <=, ==, != (comparisons); and, or, not (boolean). " +
+    "Operators: >, >=, <, <=, ==, != (comparisons); and, or, not (boolean); +, -, *, /, % (arithmetic; % is mathematical modulo). " +
     "Variants &&/||/= are normalised automatically. " +
     "Paths: game.property.<id>, actor.id, actor.property.<id>, " +
     "player.id / player.property.<id> (player-filter context or inside an aggregator over players), " +
@@ -194,7 +200,8 @@ export const ConditionExpressionSchema = z.string().describe(
     "use them only inside aggregators, never with a '.count' suffix. " +
     "Aggregators take a collection ('players' or an inventory path) and an optional per-item " +
     "expression in which the item is 'player' or 'piece': count(c), count(c, expr), sum(c, expr), " +
-    "all(c, expr), any(c, expr). if(cond, a, b) chooses between two values.",
+    "all(c, expr), any(c, expr). if(cond, a, b) chooses between two values. " +
+    "abs(x) is the absolute value; min(a, b, ...) and max(a, b, ...) take two or more numbers.",
 );
 
 export type ConditionExpression = z.infer<typeof ConditionExpressionSchema>;

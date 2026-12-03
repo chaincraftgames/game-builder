@@ -24,6 +24,8 @@
 //   all(collection, predicate)        → true if predicate holds for every item
 //   any(collection, predicate)        → true if predicate holds for at least one item
 //   if(condition, then, else)         → then or else, evaluating only the chosen branch
+//   abs(x)                            → absolute value
+//   min(a, b, ...) / max(a, b, ...)   → smallest / largest of two or more numbers
 // ---------------------------------------------------------------------------
 
 import { GameRuntimeError } from "@chaincraft/runtime";
@@ -33,7 +35,7 @@ import type { FaultCode } from "@chaincraft/runtime";
 /** Comparison operators. */
 export type CompareOp = "==" | "!=" | ">=" | "<=" | ">" | "<";
 /** Arithmetic operators. */
-export type ArithOp = "+" | "-" | "*" | "/";
+export type ArithOp = "+" | "-" | "*" | "/" | "%";
 
 /** Expression AST node. */
 export type Expr =

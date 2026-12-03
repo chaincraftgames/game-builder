@@ -348,6 +348,9 @@ function compileArithmetic(op: ArithOp, left: Expr, right: Expr): InternalFn {
   return (ctx) => {
     const l = Number(lFn(ctx));
     const r = Number(rFn(ctx));
+    if (r === 0 && (op === "/" || op === "%")) {
+      throw new ExpressionError(`${op === "/" ? "division" : "modulo"} by zero`, 0, undefined, "expression-not-a-number");
+    }
     switch (op) {
       case "+":
         return l + r;
@@ -356,7 +359,10 @@ function compileArithmetic(op: ArithOp, left: Expr, right: Expr): InternalFn {
       case "*":
         return l * r;
       case "/":
-        return r === 0 ? 0 : l / r;
+        return l / r;
+      case "%":
+        // Mathematical modulo: the result takes the divisor's sign, so -1 % 6 == 5.
+        return ((l % r) + r) % r;
     }
   };
 }
