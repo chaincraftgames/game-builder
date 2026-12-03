@@ -7,6 +7,7 @@
 // Path resolution:
 //   game.property.X       → ctx.gameProperties[X]
 //   game.inventory.X      → ctx.gameInventories[X]
+//   actor.id / actor.seat → the actor's id / 1-based seat (index in ctx.playerIds + 1)
 //   actor.property.X      → ctx.players[ctx.actorId].properties[X]
 //   actor.inventory.X     → ctx.players[ctx.actorId].inventories[X]
 //   player.property.X     → ctx.players[boundPlayerId].properties[X]
@@ -119,6 +120,15 @@ function resolvePlayerPaths(
   );
 }
 
+/** 1-based position of the player in seat order. */
+function seatOf(ctx: EvalContext, playerId: string): number {
+  const index = ctx.playerIds.indexOf(playerId);
+  if (index < 0) {
+    throw new ExpressionError(`Player '${playerId}' not found in seat order`, 0, undefined, "expression-ref-missing");
+  }
+  return index + 1;
+}
+
 /** Maps a path root to its base object and the number of rest-segments already consumed. */
 function resolveRoot(
   ctx: EvalContext,
@@ -156,6 +166,7 @@ function resolveRoot(
         );
       }
       if (rest[0] === "id") return { base: { id: ctx.actorId }, skip: 0 }
+      if (rest[0] === "seat") return { base: { seat: seatOf(ctx, ctx.actorId) }, skip: 0 };
       return resolvePlayerPaths(player, "actor", rest);
     }
     case "player": {
@@ -173,6 +184,7 @@ function resolveRoot(
         throw new ExpressionError(`Player '${pid}' not found in players`, 0, undefined, "expression-ref-missing");
       }
       if (rest[0] === "id") return { base: { id: pid }, skip: 0 };
+      if (rest[0] === "seat") return { base: { seat: seatOf(ctx, pid) }, skip: 0 };
       return resolvePlayerPaths(player, "player", rest);
     }
     case "input":

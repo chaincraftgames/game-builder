@@ -24,7 +24,7 @@
  *   effect step, and must end with an effect.  It can have multiple input and effect 
  *   steps in between.
  * - 'preconditions' is an infix expression evaluated against runtime state before
- *   the action is offered. State paths: 'actor.id', 'actor.property.<id>',
+ *   the action is offered. State paths: 'actor.id', 'actor.seat', 'actor.property.<id>',
  *   'game.property.<id>'; inventories via 'count(actor.inventory.<id>)' / 'count(game.inventory.<id>)'.
  *   Inputs are not yet collected, so 'input.<id>' is unavailable here; rules about
  *   input values go in 'ActionInput.validation' (or a selection input's 'filter').
@@ -210,7 +210,7 @@ export const ActionInputTypeSchema = z
       ),
       filter: ConditionExpressionSchema.optional().describe(
         "Infix expression to filter eligible players. " +
-          "Evaluated per-player. Available paths: 'player.id', 'player.property.<id>', " +
+          "Evaluated per-player. Available paths: 'player.id', 'player.seat' (1-based seat number), 'player.property.<id>', " +
           "'count(player.inventory.<id>)', 'input.<id>' (an EARLIER input of this action), " +
           "'input.<id>.property.<prop>' (a property of the piece chosen by an earlier gamepiece-select input). " +
           "Example: 'not player.property.eliminated and count(player.inventory.hand) > 0'. " +
@@ -516,7 +516,7 @@ export const ActionSchema = z
     preconditions: ConditionExpressionSchema.optional().describe(
       "Infix expression evaluated before the action is offered. " +
         "If false, the action is unavailable regardless of flow context. " +
-        "Available paths: 'actor.id', 'actor.property.<id>', 'count(actor.inventory.<id>)', " +
+        "Available paths: 'actor.id', 'actor.seat' (1-based seat number), 'actor.property.<id>', 'count(actor.inventory.<id>)', " +
         "'game.property.<id>', 'count(game.inventory.<id>)'. " +
         "Example: 'actor.property.coins >= 3 and game.property.roundStarted == true'. " +
         "Inputs are not collected yet, so rules about input values (e.g., bid must exceed " +

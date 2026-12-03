@@ -59,6 +59,8 @@ export const EXPRESSION_EXAMPLES: readonly string[] = [
   "max(0, actor.property.hp - game.property.damage) == 0",
   "min(actor.property.coins, 3) >= 3",
   "(actor.property.facing + 5) % 6 == 0",
+  "actor.seat == 1 and count(actor.inventory.hand) == 0",
+  "any(players, player.seat == 2 and player.property.score >= 3)",
   "not (game.property.round == 1 or game.property.round == 2)",
 ];
 

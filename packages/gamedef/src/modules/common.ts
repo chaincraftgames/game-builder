@@ -75,6 +75,7 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  *
  * **Action preconditions** (`ActionSchema.preconditions`):
  * - `actor.id`                    — the acting player's id
+ * - `actor.seat`                  — the acting player's 1-based seat number (1 for "Player 1")
  * - `actor.property.<id>`         — property on the acting player
  * - `actor.inventory.<id>`        — the actor's named inventory (aggregators only)
  * - `game.property.<id>`          — game-level property
@@ -96,6 +97,7 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  *
  * **Player matching** (`PlayerTarget { where }`, `player-select.filter`):
  * - `player.id`                   — the candidate player's id (`player-select.filter` only)
+ * - `player.seat`                 — the candidate player's 1-based seat number
  * - `player.property.<id>`        — the candidate player's property
  * - `player.inventory.<id>`       — the candidate player's inventory (aggregators only)
  * - `input.<id>`                  — an earlier input's answer (`player-select.filter` only)
@@ -189,8 +191,8 @@ export const ConditionExpressionSchema = z.string().describe(
   "An infix condition expression compiled to a TypeScript predicate by the game compiler. " +
     "Operators: >, >=, <, <=, ==, != (comparisons); and, or, not (boolean); +, -, *, /, % (arithmetic; % is mathematical modulo). " +
     "Variants &&/||/= are normalised automatically. " +
-    "Paths: game.property.<id>, actor.id, actor.property.<id>, " +
-    "player.id / player.property.<id> (player-filter context or inside an aggregator over players), " +
+    "Paths: game.property.<id>, actor.id, actor.seat (1-based seat number, 1 for the first player), actor.property.<id>, " +
+    "player.id / player.seat / player.property.<id> (player-filter context or inside an aggregator over players), " +
     "piece.id / piece.property.<id> / piece.typeId / piece.faceValue / piece.faceUp (gamepiece-filter context or inside an aggregator over an inventory), " +
     "target.property.<id> (only where the context supplies a target piece: the candidate in a gamepiece filter, the piece being updated in an update value; " +
     "aggregators never rebind it, so inside count(...) it is still the candidate), " +

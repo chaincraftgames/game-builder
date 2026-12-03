@@ -810,6 +810,55 @@ describe("candidate id paths", () => {
   });
 });
 
+describe("seat paths", () => {
+  const threePlayers = (overrides: Partial<EvalContext> = {}) => {
+    const base = makeCtx();
+    return makeCtx({
+      players: { ...base.players, carol: { properties: { score: 0 }, inventories: {} } },
+      playerIds: ["alice", "bob", "carol"],
+      ...overrides,
+    });
+  };
+
+  it("resolves actor.seat to the 1-based seat of the actor with 2 players", () => {
+    expect(compileExpression("actor.seat")(makeCtx())).toBe(1);
+    expect(compileExpression("actor.seat")(makeCtx({ actorId: "bob" }))).toBe(2);
+  });
+
+  it("resolves actor.seat with 3 players", () => {
+    expect(compileExpression("actor.seat")(threePlayers({ actorId: "carol" }))).toBe(3);
+    expect(compileExpression("actor.seat")(threePlayers({ actorId: "bob" }))).toBe(2);
+  });
+
+  it("follows seat order, not the key order of players", () => {
+    const ctx = makeCtx({ actorId: "alice", playerIds: ["bob", "alice"] });
+    expect(compileExpression("actor.seat")(ctx)).toBe(2);
+  });
+
+  it("resolves player.seat to the bound player", () => {
+    expect(compileExpression("player.seat")(threePlayers({ boundPlayerId: "carol" }))).toBe(3);
+  });
+
+  it("resolves player.seat inside a players aggregator", () => {
+    expect(compileExpression("sum(players, player.seat)")(threePlayers())).toBe(6);
+    expect(compileExpression("count(players, player.seat > 1)")(threePlayers())).toBe(2);
+    expect(compilePredicate("any(players, player.seat == 3 and player.property.score == 0)")(threePlayers())).toBe(true);
+  });
+
+  it("works in arithmetic and comparisons", () => {
+    expect(compilePredicate("actor.seat == 2")(makeCtx({ actorId: "bob" }))).toBe(true);
+    expect(compileExpression("actor.seat * 10 + 1")(makeCtx({ actorId: "bob" }))).toBe(21);
+  });
+
+  it("throws on actor.seat when there is no actor", () => {
+    expect(() => compileExpression("actor.seat")(makeCtx({ actorId: undefined }))).toThrow("no actorId");
+  });
+
+  it("throws on player.seat when no player is bound", () => {
+    expect(() => compileExpression("player.seat")(makeCtx())).toThrow("boundPlayerId");
+  });
+});
+
 // ---------------------------------------------------------------------------
 // trigger paths (passive effects)
 // ---------------------------------------------------------------------------

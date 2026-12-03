@@ -573,7 +573,7 @@ export const PropertyValueSchema = z
       .describe(
         "Compute this value from an infix expression evaluated at effect execution time. " +
           "Supports arithmetic (+, -, *, /), comparisons, boolean operators, " +
-          "dot-path state references (game.property.x, actor.id, actor.property.y, trigger.delta in passives, etc.), " +
+          "dot-path state references (game.property.x, actor.id, actor.seat, actor.property.y, trigger.delta in passives, etc.), " +
           "aggregators count/sum/all/any over 'players' or an inventory path, and if(cond, a, b) " +
           "to choose between two values. " +
           "Example: 'actor.property.attack - target.property.defense' or " +
