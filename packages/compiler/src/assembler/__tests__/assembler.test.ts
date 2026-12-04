@@ -733,6 +733,66 @@ describe('assembleFlow — High Card', () => {
   });
 });
 
+describe('assembleFlow — turn hooks', () => {
+  /** High Card with `hooks` merged into the playTrick turn's existing hooks. */
+  function assembleTurn(hooks: Record<string, unknown> = {}) {
+    const spec = loadHighCardSpec();
+    const root = spec.flow!.root as unknown as { children: { children: Record<string, unknown>[] }[] };
+    const turnSpec = root.children[0].children[0];
+    turnSpec.hooks = { ...(turnSpec.hooks as object), ...hooks };
+    const effectDefs: Record<string, Record<string, unknown>> = {};
+    const loop = assembleFlow(spec, 'high-card', effectDefs).children[0];
+    if (loop.kind !== 'loop') throw new Error('expected loop');
+    const turn = loop.children[0];
+    if (turn.kind !== 'turn') throw new Error('expected turn');
+    return { turn, effectDefs };
+  }
+
+  const inline = { effect: 'message', template: 'turn boundary', to: 'all' };
+
+  it('omits both hooks when the spec declares neither', () => {
+    const { turn } = assembleTurn();
+    expect(turn.hooks).not.toHaveProperty('onTurnStart');
+    expect(turn.hooks).not.toHaveProperty('onTurnEnd');
+  });
+
+  it('compiles onTurnStart alone, as refs', () => {
+    const { turn } = assembleTurn({ onTurnStart: [{ effectRef: 'announceStart' }] });
+    expect(turn.hooks?.onTurnStart).toEqual([{ ref: 'announceStart' }]);
+    expect(turn.hooks).not.toHaveProperty('onTurnEnd');
+  });
+
+  it('compiles onTurnEnd alone; an inline effect gets a synthetic effectDef', () => {
+    const { turn, effectDefs } = assembleTurn({ onTurnEnd: [inline] });
+    expect(turn.hooks?.onTurnEnd).toEqual([{ ref: 'playTrick.onTurnEnd_0' }]);
+    expect(effectDefs['playTrick.onTurnEnd_0']).toMatchObject({ kind: 'message' });
+    expect(turn.hooks).not.toHaveProperty('onTurnStart');
+  });
+
+  it('compiles both hooks and leaves onComplete unchanged', () => {
+    const { turn } = assembleTurn({
+      onTurnStart: [{ effectRef: 'announceStart' }],
+      onTurnEnd: [{ effectRef: 'announceTrick' }],
+    });
+    expect(turn.hooks?.onTurnStart).toEqual([{ ref: 'announceStart' }]);
+    expect(turn.hooks?.onTurnEnd).toEqual([{ ref: 'announceTrick' }]);
+    expect(turn.hooks?.onComplete?.[0]).toEqual({ ref: 'chaincraft:dominant-gamepiece:resolve' });
+  });
+
+  it('omits an empty hook list', () => {
+    const { turn } = assembleTurn({ onTurnStart: [] });
+    expect(turn.hooks).not.toHaveProperty('onTurnStart');
+  });
+
+  it('fails the link check when a turn hook refs a missing effect', () => {
+    const spec = loadHighCardSpec();
+    const root = spec.flow!.root as unknown as { children: { children: Record<string, unknown>[] }[] };
+    root.children[0].children[0].hooks = { onTurnEnd: [{ effectRef: 'missingEffect' }] };
+    const mod = assembleFlow(spec, 'high-card', {});
+    expect(() => linkAndValidate(mod, {}, {}, {})).toThrow('Flow hook ref "missingEffect" has no effectDef');
+  });
+});
+
 describe('assembleFlow — loop endCondition', () => {
   /** High Card with the tricks loop's `count` replaced by `patch`. */
   function highCardWithLoop(patch: Record<string, unknown>) {

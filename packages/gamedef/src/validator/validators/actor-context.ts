@@ -5,7 +5,8 @@
  * with no acting player. An effect there must name its players explicitly;
  * otherwise the runtime would have nothing to resolve "the actor" against.
  * Action steps always have an actor, so they are not checked. Passives depend
- * on their trigger and are not checked yet.
+ * on their trigger and are not checked yet. Turn hooks onTurnStart / onTurnEnd
+ * run per acting player with `actor` bound, so they are not checked either.
  *
  * Rules, applied to every effect reachable from an actor-less location
  * (following effectRef into the effects module):

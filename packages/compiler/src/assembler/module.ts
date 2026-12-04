@@ -55,10 +55,12 @@ function collectFlowRefs(node: FlowNode, out: Set<string>): void {
       hooks?: {
         onEnter?: Array<{ ref?: string }>;
         onComplete?: Array<{ ref?: string }>;
+        onTurnStart?: Array<{ ref?: string }>;
+        onTurnEnd?: Array<{ ref?: string }>;
       };
     }
   ).hooks;
-  for (const refs of [hooks?.onEnter, hooks?.onComplete]) {
+  for (const refs of [hooks?.onEnter, hooks?.onComplete, hooks?.onTurnStart, hooks?.onTurnEnd]) {
     for (const r of refs ?? []) {
       if (r.ref) out.add(r.ref);
     }

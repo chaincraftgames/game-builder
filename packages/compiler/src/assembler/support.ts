@@ -95,7 +95,8 @@ const ACTOR_HINT =
 const START_HINT = "Supported: `first` or `{ stateRef: <path> }` without `offset`.";
 const TURN_ORDER_HINT = "Supported: `{ kind: seat, direction: clockwise }`.";
 const GRAMMAR_HINT =
-  "Each option or step must be `{ kind: action, ref }`. Gate actions with `preconditions` instead of nesting.";
+  "Each option or step must be `{ kind: action, ref }`. Gate actions with `preconditions` instead of nesting. " +
+  "See `chaincraft docs known-gaps`.";
 
 function unsupportedIssue(path: string, what: string, hint?: string): CompileIssue {
   return {
@@ -141,7 +142,8 @@ function checkGrammar(node: TurnGrammarNode, path: string, out: CompileIssue[]):
         unsupportedIssue(
           `${path}.body`,
           "a repeat nested inside a repeat",
-          "Use one repeat over `{ kind: action, ref }` or a `choice` of actions; fold repeated steps into the action itself.",
+          "Use one repeat over `{ kind: action, ref }` or a `choice` of actions; fold repeated steps into the action itself. " +
+            "See `chaincraft docs known-gaps`.",
         ),
       );
       return;

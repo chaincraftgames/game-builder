@@ -41,7 +41,7 @@ function defaultId(dir: string): string {
 
 /** Builds the empty `brief.md` with the required section headings. */
 function briefSkeleton(id: string): string {
-  const headings = ["Overview", "Shape", "Material", "Rules", "Cross-cutting", "Decisions", "Examples", "Open questions"];
+  const headings = ["Overview", "Shape", "Material", "Rules", "Cross-cutting", "Decisions", "Gaps", "Examples", "Open questions"];
   return `# ${id}\n\n${headings.map((h) => `## ${h}\n`).join("\n")}`;
 }
 

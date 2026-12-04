@@ -33,6 +33,7 @@ import type {
   PlayerSelector,
   Grammar,
   FlowHooks,
+  TurnHooks,
   EffectRef,
   WinConditionDef,
   GameSession,
@@ -78,7 +79,7 @@ import type {
 function assembleHooks(
   calls: EffectCall[] | undefined,
   nodeId: string,
-  hookName: "onEnter" | "onComplete",
+  hookName: "onEnter" | "onComplete" | "onTurnStart" | "onTurnEnd",
   effectDefs: Record<string, Record<string, unknown>>,
 ): EffectRef[] | undefined {
   if (!calls?.length) return undefined;
@@ -114,6 +115,24 @@ function assembleFlowHooks(
   return {
     ...(onEnter && { onEnter }),
     ...(onComplete && { onComplete }),
+  };
+}
+
+/** Turn nodes also carry the per-player onTurnStart / onTurnEnd hooks. */
+function assembleTurnHooks(
+  hooks: { onEnter?: unknown; onComplete?: unknown; onTurnStart?: unknown; onTurnEnd?: unknown } | undefined,
+  nodeId: string,
+  effectDefs: Record<string, Record<string, unknown>>,
+): TurnHooks | undefined {
+  if (!hooks) return undefined;
+  const base = assembleFlowHooks(hooks, nodeId, effectDefs);
+  const onTurnStart = assembleHooks(hooks.onTurnStart as EffectCall[] | undefined, nodeId, "onTurnStart", effectDefs);
+  const onTurnEnd = assembleHooks(hooks.onTurnEnd as EffectCall[] | undefined, nodeId, "onTurnEnd", effectDefs);
+  if (!base && !onTurnStart && !onTurnEnd) return undefined;
+  return {
+    ...base,
+    ...(onTurnStart && { onTurnStart }),
+    ...(onTurnEnd && { onTurnEnd }),
   };
 }
 
@@ -352,7 +371,7 @@ function assembleFlowNode(
     ordering: assembleTurnOrdering(node.actor, node.turnOrder, path),
     grammar: assembleGrammar(node.grammar),
   };
-  const hooks = assembleFlowHooks(node.hooks, nodeId, effectDefs);
+  const hooks = assembleTurnHooks(node.hooks, nodeId, effectDefs);
   if (hooks) result.hooks = hooks;
   return result;
 }

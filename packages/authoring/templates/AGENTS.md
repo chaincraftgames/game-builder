@@ -39,5 +39,7 @@ reading internals.
   chase coverage.
 - Don't put design rationale in YAML comments; put it in `brief.md` (Decisions) or the
   element's `description`.
-- If the engine can't express something, record what you needed and the workaround you
-  chose in `brief.md` (Decisions), and continue.
+- If the engine can't express something, record it under `## Gaps` in `brief.md` (add the
+  heading if it is missing), continue, and list one entry per gap: what you needed, what you
+  wrote instead, and the `known-gaps` topic if one applies. Rule changes you chose to make
+  go under Decisions.

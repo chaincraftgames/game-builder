@@ -32,7 +32,11 @@
  *   pieces start in the system inventory `game:unassigned`; onEnter effects move
  *   them into their starting inventories before the first turn begins.
  *   Per-round or per-phase setup (replenish a market row, reset a board section)
- *   goes in the corresponding child loop's onEnter hooks.
+ *   goes in the corresponding child loop's onEnter hooks, which run at the start of
+ *   every iteration of that loop. A loop's onComplete runs once, when it exits.
+ * - `turn` nodes also take `onTurnStart` / `onTurnEnd`, which run once per acting
+ *   player with that player bound as `actor` — per-player upkeep such as refilling
+ *   a resource at the start of each player's own turn.
  * - Interrupt windows are the correct home for reactive/cancel mechanics.
  *   The action's `interrupt[]` field declares eligibility; the window declares
  *   the trigger, timing, and which players can respond.
@@ -190,15 +194,36 @@ import {
 export const FlowHooksSchema = z
   .strictObject({
     onEnter: EffectCallsSchema.optional().describe(
-      "Effects executed when this flow node is entered. " +
-        "Use for setup: deal cards, initialize trackers, reveal roles.",
+      "Effects executed when this flow node is entered. On a loop that is the start of EVERY " +
+        "iteration (each round), not once for the loop; a turn node inside a loop is entered once per " +
+        "iteration. Only the game root is entered once, so one-time game setup (deal cards, assign " +
+        "roles) belongs in the game root's onEnter. Use a loop's onEnter for start-of-round work.",
     ),
     onComplete: EffectCallsSchema.optional().describe(
-      "Effects executed when this flow node completes. " +
+      "Effects executed when this flow node completes. On a loop this runs once, when the loop " +
+        "exits, not at the end of each iteration. " +
         "Use for teardown or scoring: reveal cards, move pieces to discard, award points.",
     ),
   })
   .describe("Lifecycle effect hooks for a flow node.");
+
+/** Turn nodes add per-player hooks; the actor is bound, unlike onEnter/onComplete. */
+export const TurnHooksSchema = FlowHooksSchema.extend({
+  onTurnStart: EffectCallsSchema.optional().describe(
+    "Effects run for each acting player when their turn begins in this node, before their first " +
+      "prompt. The acting player is bound as `actor`, so `actor.*` paths, `target: actor` and " +
+      "moves to `actor` inventories work as in actions. Runs once per player turn, not once per " +
+      "action. Use for per-player upkeep: refill mana, ready units, draw a card.",
+  ),
+  onTurnEnd: EffectCallsSchema.optional().describe(
+    "Effects run for each acting player when their turn in this node completes. The acting " +
+      "player is bound as `actor`. Runs before the loop's `checkAfter: turn` end condition is " +
+      "checked, so its effects can end the game. Runs once per player turn, not once per action.",
+  ),
+}).describe(
+  "Lifecycle effect hooks for a turn node. onEnter/onComplete run once for the node with no " +
+    "actor; onTurnStart/onTurnEnd run once per acting player with `actor` bound.",
+);
 
 // ---------------------------------------------------------------------------
 // Turn order (for phases with sequential turns)
@@ -392,7 +417,8 @@ export const ActorSpecSchema = z
  *   - kind: action
  *     ref: challenge
  * ```
- * @example Draw then play up to 3 cards (sequence + repeat with range)
+ * @example Draw then play up to 3 cards (sequence + repeat with range; NOT supported by the compiler yet:
+ * a sequence step must be an action, so use a repeat over a choice with preconditions instead)
  * ```yaml
  * kind: sequence
  * steps:
@@ -798,7 +824,7 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z.lazy(() =>
                 "Use for windows that should only be available during a specific named turn. " +
                 "Not supported by the compiler yet.",
             ),
-          hooks: FlowHooksSchema.optional(),
+          hooks: TurnHooksSchema.optional(),
         })
         .describe(
           "Participating players take turns one at a time in turnOrder, each running the grammar once. " +
@@ -884,7 +910,7 @@ export type FlowNode =
       grammar: TurnGrammarNode;
       timeLimit?: number;
       interruptWindows?: unknown[];
-      hooks?: _FlowHooks;
+      hooks?: _TurnHooks;
     }
   | {
       kind: "simultaneous";
@@ -1246,6 +1272,7 @@ export const FlowModuleSchema = z
 // ---------------------------------------------------------------------------
 
 type _FlowHooks = { onEnter?: unknown; onComplete?: unknown };
+type _TurnHooks = _FlowHooks & { onTurnStart?: unknown; onTurnEnd?: unknown };
 type TurnOrder = z.infer<typeof TurnOrderSchema>;
 type ActorSpec = z.infer<typeof ActorSpecSchema>;
 
@@ -1255,6 +1282,7 @@ type ActorSpec = z.infer<typeof ActorSpecSchema>;
 
 export type { TurnOrder, ActorSpec };
 export type FlowHooks = z.infer<typeof FlowHooksSchema>;
+export type TurnHooks = z.infer<typeof TurnHooksSchema>;
 export type InterruptWindow = z.infer<typeof InterruptWindowSchema>;
 export type WinCondition = z.infer<typeof WinConditionSchema>;
 export type GameRoot = z.infer<typeof GameRootSchema>;

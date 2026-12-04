@@ -238,6 +238,7 @@ describe("init", () => {
     const brief = readFileSync(join(projectDir, "brief.md"), "utf8");
     expect(brief.startsWith("# my-game\n\n## Overview\n\n## Shape\n")).toBe(true);
     expect(brief).toContain("## Open questions\n");
+    expect(brief).toContain("## Gaps\n");
     expect(readFileSync(join(projectDir, "AGENTS.md"), "utf8").length).toBeGreaterThan(0);
   });
 

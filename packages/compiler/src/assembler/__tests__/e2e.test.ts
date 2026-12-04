@@ -1033,3 +1033,418 @@ catalog:
   });
 });
 
+// ---------------------------------------------------------------------------
+// Turn-hook idiom checks (docs/duelyst-gaps-plan.md 1c-T): mandatory no-input
+// first/last sequence steps standing in for per-player turn start/end hooks.
+// ---------------------------------------------------------------------------
+
+describe("Compiler e2e — turn start/end steps idiom", () => {
+  function buildSpec(loop: string, grammar: string | undefined): string {
+    return `
+metadata:
+  name: Turn Steps
+  playerCount: { min: 2, max: 3 }
+state:
+  player:
+    properties:
+      - id: mana
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Resource refilled by the start step.
+      - id: starts
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Start steps run.
+      - id: ends
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: End steps run.
+      - id: acts
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Acts taken.
+actions:
+  actions:
+    - id: startTurn
+      label: Start
+      description: Refill mana.
+      steps:
+        - effect: set-state
+          path: player.property.mana
+          value: 5
+          target: actor
+        - effect: set-state
+          path: player.property.starts
+          value: { delta: 1 }
+          target: actor
+    - id: act
+      label: Act
+      description: Spend mana.
+      steps:
+        - input: confirm
+          label: Confirm
+          type: { kind: boolean }
+        - effect: set-state
+          path: player.property.mana
+          value: { delta: -2 }
+          target: actor
+        - effect: set-state
+          path: player.property.acts
+          value: { delta: 1 }
+          target: actor
+    - id: endTurn
+      label: End
+      description: Count the end of the turn.
+      steps:
+        - effect: set-state
+          path: player.property.ends
+          value: { delta: 1 }
+          target: actor
+flow:
+  root:
+    kind: game
+    label: Turn Steps
+    children:
+      - kind: loop
+        id: rounds
+${loop}
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }${
+              grammar === undefined ? "" : `\n            grammar:\n${grammar}`
+            }
+`;
+  }
+
+  const START = "{ kind: action, ref: startTurn }";
+  const END = "{ kind: action, ref: endTurn }";
+  const ACT_ONLY = `              kind: sequence
+              steps:
+                - ${START}
+                - { kind: action, ref: act }
+                - ${END}`;
+  const ACT_CHOICE = (extra: string) => `              kind: sequence
+              steps:
+                - ${START}
+                - kind: choice
+                  passable: true
+                  options:
+                    - { kind: action, ref: act }
+                - ${END}${extra}`;
+
+  async function start(yaml: string, players: string[]) {
+    const result = validate(load(yaml));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    const controller = new GameController(assembleModule(result.spec, "turn-steps"));
+    await controller.init("turn-steps-e2e", players);
+    const prop = (playerId: string, id: string) =>
+      Number(controller.getState().players[playerId].properties[id]);
+    const act = (playerId: string) => controller.processAction({ playerId, value: true });
+    return { controller, prop, act };
+  }
+
+  // 1
+  it("refills a per-player resource at the start step; value is right in the player's own turn and the opponent's", async () => {
+    const { controller, prop, act } = await start(
+      buildSpec("        count: 2", ACT_ONLY),
+      ["alice", "bob"],
+    );
+
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([5, 0]);
+    expect(controller.promptFor("alice")).toBeDefined();
+    expect(controller.promptFor("bob")).toBeUndefined();
+
+    await act("alice");
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([3, 5]);
+    expect([prop("alice", "ends"), prop("bob", "starts")]).toEqual([1, 1]);
+    expect(controller.promptFor("bob")).toBeDefined();
+
+    await act("bob");
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([5, 3]);
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([2, 1]);
+
+    await act("alice");
+    await act("bob");
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([2, 2]);
+    expect([prop("bob", "starts"), prop("bob", "ends")]).toEqual([2, 2]);
+    expect(controller.isComplete).toBe(true);
+  });
+
+  // 2
+  it("runs the end step when the player passes a passable choice outside a repeat", async () => {
+    const { controller, prop } = await start(
+      buildSpec("        count: 1", ACT_CHOICE("")),
+      ["alice", "bob"],
+    );
+
+    await controller.processAction({ playerId: "alice", value: { kind: "pass" } });
+
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([1, 1]);
+    expect(controller.promptFor("bob")).toBeDefined();
+  });
+
+  // 3
+  it("runs the end step once per turn under repeat until-pass", async () => {
+    const repeat = `              kind: sequence
+              steps:
+                - ${START}
+                - kind: repeat
+                  count: until-pass
+                  body:
+                    kind: choice
+                    passable: true
+                    options:
+                      - { kind: action, ref: act }
+                - ${END}`;
+    const { controller, prop } = await start(buildSpec("        count: 1", repeat), ["alice", "bob"]);
+
+    for (let i = 0; i < 2; i++) {
+      await controller.processAction({ playerId: "alice", value: { kind: "act", actionId: "act" } });
+      await controller.processAction({ playerId: "alice", value: true });
+    }
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([1, 0]);
+
+    await controller.processAction({ playerId: "alice", value: { kind: "pass" } });
+    expect([prop("alice", "starts"), prop("alice", "ends"), prop("alice", "acts")]).toEqual([1, 1, 2]);
+    expect(controller.promptFor("bob")).toBeDefined();
+  });
+
+  // 4
+  it("exits a checkAfter: turn loop at once when the end step satisfies its endCondition", async () => {
+    const grammar = `              kind: sequence
+              steps:
+                - { kind: action, ref: act }
+                - ${END}`;
+    const { controller, prop, act } = await start(
+      buildSpec(
+        '        endCondition: "actor.property.ends >= 1"\n        checkAfter: turn',
+        grammar,
+      ),
+      ["alice", "bob"],
+    );
+
+    await act("alice");
+
+    expect(prop("alice", "ends")).toBe(1);
+    expect(prop("bob", "acts")).toBe(0);
+    expect(controller.isComplete).toBe(true);
+  });
+
+  // 5
+  it("runs start and end steps once per seat in an actor: all setup turn", async () => {
+    const { controller, prop, act } = await start(
+      buildSpec("        count: 1", ACT_ONLY),
+      ["alice", "bob", "carol"],
+    );
+
+    for (const id of ["alice", "bob", "carol"]) {
+      expect(controller.promptFor(id)).toBeDefined();
+      await act(id);
+    }
+
+    for (const id of ["alice", "bob", "carol"]) {
+      expect([prop(id, "starts"), prop(id, "ends"), prop(id, "acts")]).toEqual([1, 1, 1]);
+    }
+    expect(controller.isComplete).toBe(true);
+  });
+
+  // 6
+  it("has no default grammar to wrap: a turn without a grammar is rejected by the schema", () => {
+    const result = validate(load(buildSpec("        count: 1", undefined)));
+    expect(result.valid).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Per-player turn hooks (docs/duelyst-gaps-plan.md 1c-C): onTurnStart / onTurnEnd.
+// ---------------------------------------------------------------------------
+
+describe("Compiler e2e — onTurnStart / onTurnEnd", () => {
+  const HOOKS = `            hooks:
+              onTurnStart:
+                - effectRef: refill
+                - effect: set-state
+                  path: player.property.starts
+                  value: { delta: 1 }
+                  target: actor
+              onTurnEnd:
+                - effect: set-state
+                  path: player.property.ends
+                  value: { delta: 1 }
+                  target: actor`;
+
+  function buildSpec(loop: string, grammar: string): string {
+    return `
+metadata:
+  name: Turn Hooks
+  playerCount: { min: 2, max: 3 }
+state:
+  player:
+    properties:
+      - id: mana
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Resource refilled by the start hook.
+      - id: starts
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Start hooks run.
+      - id: ends
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: End hooks run.
+      - id: acts
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Acts taken.
+effects:
+  effects:
+    - id: refill
+      effect: set-state
+      path: player.property.mana
+      value: 5
+      target: actor
+actions:
+  actions:
+    - id: act
+      label: Act
+      description: Spend mana.
+      steps:
+        - input: confirm
+          label: Confirm
+          type: { kind: boolean }
+        - effect: set-state
+          path: player.property.mana
+          value: { delta: -2 }
+          target: actor
+        - effect: set-state
+          path: player.property.acts
+          value: { delta: 1 }
+          target: actor
+flow:
+  root:
+    kind: game
+    label: Turn Hooks
+    children:
+      - kind: loop
+        id: rounds
+${loop}
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+${HOOKS}
+            grammar:
+${grammar}
+`;
+  }
+
+  const ACT = "              { kind: action, ref: act }";
+  const PASSABLE = `              kind: choice
+              passable: true
+              options:
+                - { kind: action, ref: act }`;
+  const UNTIL_PASS = `              kind: repeat
+              count: until-pass
+              body:
+                kind: choice
+                passable: true
+                options:
+                  - { kind: action, ref: act }`;
+
+  async function start(loop: string, grammar: string, players: string[]) {
+    const result = validate(load(buildSpec(loop, grammar)));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    const controller = new GameController(assembleModule(result.spec, "turn-hooks"));
+    await controller.init("turn-hooks-e2e", players);
+    const prop = (playerId: string, id: string) =>
+      Number(controller.getState().players[playerId].properties[id]);
+    const confirm = (playerId: string) => controller.processAction({ playerId, value: true });
+    const choose = (playerId: string) =>
+      controller.processAction({ playerId, value: { kind: "act", actionId: "act" } });
+    const pass = (playerId: string) =>
+      controller.processAction({ playerId, value: { kind: "pass" } });
+    return { controller, prop, confirm, choose, pass };
+  }
+
+  it("refills a per-player resource at the start of each player's own turn, not the opponent's", async () => {
+    const { controller, prop, confirm } = await start("        count: 2", ACT, ["alice", "bob"]);
+
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([5, 0]);
+    expect(controller.promptFor("alice")).toBeDefined();
+    expect(controller.promptFor("bob")).toBeUndefined();
+
+    await confirm("alice");
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([3, 5]);
+    expect([prop("alice", "ends"), prop("bob", "starts")]).toEqual([1, 1]);
+    expect(controller.promptFor("bob")).toBeDefined();
+
+    await confirm("bob");
+    expect([prop("alice", "mana"), prop("bob", "mana")]).toEqual([5, 3]);
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([2, 1]);
+
+    await confirm("alice");
+    await confirm("bob");
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([2, 2]);
+    expect([prop("bob", "starts"), prop("bob", "ends")]).toEqual([2, 2]);
+    expect(controller.isComplete).toBe(true);
+  });
+
+  it("exits a checkAfter: turn loop at once when the end hook satisfies its endCondition", async () => {
+    const { controller, prop, confirm } = await start(
+      '        endCondition: "actor.property.ends >= 1"\n        checkAfter: turn',
+      ACT,
+      ["alice", "bob"],
+    );
+
+    await confirm("alice");
+
+    expect(prop("alice", "ends")).toBe(1);
+    expect([prop("bob", "starts"), prop("bob", "acts")]).toEqual([0, 0]);
+    expect(controller.isComplete).toBe(true);
+  });
+
+  it("runs both hooks once per seat in an actor: all setup turn", async () => {
+    const { controller, prop, confirm } = await start("        count: 1", ACT, ["alice", "bob", "carol"]);
+
+    for (const id of ["alice", "bob", "carol"]) {
+      expect(controller.promptFor(id)).toBeDefined();
+      await confirm(id);
+    }
+
+    for (const id of ["alice", "bob", "carol"]) {
+      expect([prop(id, "starts"), prop(id, "ends"), prop(id, "acts")]).toEqual([1, 1, 1]);
+    }
+    expect(controller.isComplete).toBe(true);
+  });
+
+  it("runs the end hook when the player passes a passable choice", async () => {
+    const { controller, prop, pass } = await start("        count: 1", PASSABLE, ["alice", "bob"]);
+
+    await pass("alice");
+
+    expect([prop("alice", "starts"), prop("alice", "ends"), prop("alice", "acts")]).toEqual([1, 1, 0]);
+    expect(controller.promptFor("bob")).toBeDefined();
+  });
+
+  it("runs the end hook once per turn under repeat until-pass", async () => {
+    const { controller, prop, choose, confirm, pass } = await start(
+      "        count: 1",
+      UNTIL_PASS,
+      ["alice", "bob"],
+    );
+
+    for (let i = 0; i < 2; i++) {
+      await choose("alice");
+      await confirm("alice");
+    }
+    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([1, 0]);
+
+    await pass("alice");
+    expect([prop("alice", "starts"), prop("alice", "ends"), prop("alice", "acts")]).toEqual([1, 1, 2]);
+    expect(controller.promptFor("bob")).toBeDefined();
+  });
+});

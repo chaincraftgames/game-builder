@@ -156,4 +156,34 @@ describe("validation error codes", () => {
       code: "actor-context",
     });
   });
+
+  it("turn hooks onTurnStart / onTurnEnd may name the actor; onEnter on the same turn may not", () => {
+    const refill = { effect: "set-state", path: "player.property.mana", value: 5, target: "actor" };
+    const build = (hooks: Raw) =>
+      validate({
+        metadata: META,
+        state: {
+          player: {
+            properties: [
+              { id: "mana", type: { kind: "number", min: 0, max: 10 }, default: 0, description: "Mana." },
+            ],
+          },
+        },
+        flow: {
+          root: {
+            kind: "game",
+            children: [{ kind: "loop", count: 1, children: [{ ...DUMMY_TURN, hooks }] }],
+          },
+        },
+      });
+
+    expect(build({ onTurnStart: [refill], onTurnEnd: [refill] }).errors).toEqual([]);
+
+    const result = build({ onEnter: [refill] });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toMatchObject({
+      path: "flow.root.children[0].children[0].hooks.onEnter[0]",
+      code: "actor-context",
+    });
+  });
 });

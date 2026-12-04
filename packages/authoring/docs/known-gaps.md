@@ -41,6 +41,24 @@ critical hit only when the roll was a 6" cannot be written directly.
 - `message`: use the first bullet. A message inside a single action always fires.
 - If the branches are different player choices, make them separate actions with `preconditions`.
 
+## Turn grammars cannot be nested
+
+The schema lets a `sequence` step, a `choice` option and a `repeat` body be any grammar node, but
+the compiler supports only `{ kind: action, ref }` there, plus a `repeat` whose body is an action, a
+`choice` of actions or a `sequence` of actions. So "draw, then play up to 3 cards"
+(`sequence: [draw, repeat: ...]`), "move or cast" where moving is several steps
+(`choice: [sequence: ...]`) and a `repeat` inside a `repeat` fail `compile` as not supported.
+
+**Do:**
+- Use one level: a `repeat` over a `choice` of actions, and `preconditions` to control which
+  action is legal at each point (for example a `drawn` player property that `draw` sets and `play`
+  requires).
+- Use `optional: true` sequence steps for steps that happen only when a condition holds.
+- Fold fixed follow-up steps into the action itself (more inputs or effects in one action).
+
+If the rule still needs a nested grammar, record it under `## Gaps` in `brief.md`: the rule, the
+grammar you wanted to write, and the workaround you used. Do not drop the rule silently.
+
 ## A move cannot target each player's own inventory, or the opponent's
 
 A move destination names exactly one player: `actor`, `{ param }` or `{ stateRef }`. There is no
@@ -67,5 +85,5 @@ If a state property already holds the player's id, `{ stateRef }` works. Record 
 you still need in `brief.md` under Decisions.
 
 There is no workaround when one player's action must change every other player's own inventories
-at once (for example, "each other player draws a card from their own deck"). Record it in
-`brief.md` as a gap and simplify the rule.
+at once (for example, "each other player draws a card from their own deck"). Record it under
+`## Gaps` in `brief.md` and simplify the rule.

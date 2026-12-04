@@ -536,6 +536,57 @@ describe("FlowModuleSchema — Rejection cases", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Per-player turn hooks
+// ---------------------------------------------------------------------------
+
+describe("FlowModuleSchema — onTurnStart / onTurnEnd", () => {
+  const turnHooks = {
+    onTurnStart: [{ effectRef: "refillMana" }],
+    onTurnEnd: [{ effectRef: "countTurn" }],
+  };
+  const noopTurn = { kind: "turn", actor: "all", grammar: { kind: "action", ref: "noop" } };
+
+  it("parses both hooks on a turn node alongside onEnter and onComplete", () => {
+    const result = ok(
+      baseLoop({
+        ...noopTurn,
+        hooks: { onEnter: [{ effectRef: "a" }], onComplete: [{ effectRef: "b" }], ...turnHooks },
+      }),
+    );
+    expect((result.root as any).children[0].hooks).toEqual({
+      onEnter: [{ effectRef: "a" }],
+      onComplete: [{ effectRef: "b" }],
+      ...turnHooks,
+    });
+  });
+
+  it("parses either hook on its own", () => {
+    ok(baseLoop({ ...noopTurn, hooks: { onTurnStart: turnHooks.onTurnStart } }));
+    ok(baseLoop({ ...noopTurn, hooks: { onTurnEnd: turnHooks.onTurnEnd } }));
+  });
+
+  it("rejects the hooks on a loop node", () => {
+    fail(baseLoop({ kind: "loop", count: 1, hooks: turnHooks, children: [noopTurn] }));
+  });
+
+  it("rejects the hooks on a simultaneous node", () => {
+    fail(baseLoop({ kind: "simultaneous", actor: "all", grammar: { kind: "action", ref: "noop" }, hooks: turnHooks }));
+  });
+
+  it("rejects the hooks on the game root", () => {
+    fail({ root: { kind: "game", hooks: turnHooks, children: [{ kind: "loop", count: 1, children: [noopTurn] }] } });
+  });
+
+  it("rejects an unknown hook name on a turn node", () => {
+    fail(baseLoop({ ...noopTurn, hooks: { onTurnBegin: turnHooks.onTurnStart } }));
+  });
+
+  it("rejects a hook that is not an effect list", () => {
+    fail(baseLoop({ ...noopTurn, hooks: { onTurnStart: "refillMana" } }));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Win conditions
 // ---------------------------------------------------------------------------
 
