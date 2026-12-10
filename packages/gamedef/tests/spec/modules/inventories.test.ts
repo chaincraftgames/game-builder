@@ -210,6 +210,25 @@ describe("InventoriesModuleSchema — Cribbage Plus", () => {
     expect(board.gridDimensions).toEqual({ rows: 5, columns: 5 });
   });
 
+  it("leaves gridShape undefined when omitted and keeps an explicit square", () => {
+    const result = InventoriesModuleSchema.parse(validModule);
+    expect(result.types.find((t) => t.id === "hexBoard")!.gridShape).toBeUndefined();
+    const square = InventoriesModuleSchema.parse({
+      types: [
+        {
+          id: "board",
+          scope: { kind: "game" },
+          accepts: ["tile"],
+          visibility: "always",
+          structure: "grid",
+          gridDimensions: { rows: 3, columns: 3 },
+          gridShape: "square",
+        },
+      ],
+    });
+    expect(square.types[0].gridShape).toBe("square");
+  });
+
   it("parses all visibility values", () => {
     const result = InventoriesModuleSchema.parse(validModule);
     const byVis = (v: string) => result.types.find((t) => t.visibility === v);
@@ -367,6 +386,24 @@ describe("InventoriesModuleSchema — rejections", () => {
             visibility: "always",
             structure: "grid",
             gridDimensions: { rows: 3, columns: 0 },
+          },
+        ],
+      }),
+    ).toThrow();
+  });
+
+  it("rejects an unknown gridShape", () => {
+    expect(() =>
+      InventoriesModuleSchema.parse({
+        types: [
+          {
+            id: "x",
+            scope: { kind: "game" },
+            accepts: ["tile"],
+            visibility: "always",
+            structure: "grid",
+            gridDimensions: { rows: 3, columns: 3 },
+            gridShape: "hex",
           },
         ],
       }),

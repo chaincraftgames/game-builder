@@ -174,6 +174,134 @@ describe("playGame generated values", () => {
   });
 });
 
+describe("playGame with an inventory-position input", () => {
+  const SPEC = `
+metadata:
+  name: Grid Moves
+  playerCount: { min: 2, max: 2 }
+gamepieceTypes:
+  types:
+    - id: unit
+      category: token
+      description: A unit placed on the board.
+      properties:
+        - id: owner
+          label: Owner
+          type: { kind: string }
+          mutable: true
+          visibility: always
+          description: Id of the player who placed the unit.
+inventories:
+  types:
+    - id: reserve
+      scope: { kind: player }
+      accepts: [unit]
+      visibility: owner
+      description: Units not yet placed.
+    - id: board
+      scope: { kind: game }
+      structure: grid
+      gridDimensions: { rows: 3, columns: 3 }
+      accepts: [unit]
+      visibility: always
+      description: The board.
+effects:
+  effects:
+    - id: deal
+      effect: distribute
+      from: { inventory: "game:unassigned", select: top, ofType: unit }
+      to: { inventory: reserve }
+      count: 3
+actions:
+  actions:
+    - id: place
+      label: Place
+      description: Place a unit on an empty cell.
+      steps:
+        - input: dest
+          label: Cell
+          type: { kind: inventory-position, inventory: board, filter: cell.empty }
+        - effect: update
+          pieces: { inventory: reserve, select: top }
+          property: owner
+          value: { actor: true }
+        - effect: move
+          from: { inventory: reserve, select: top }
+          to: { inventory: board, at: { param: dest } }
+    - id: move
+      label: Move
+      description: Move one of your units up to two steps through empty cells or your own units.
+      steps:
+        - input: unit
+          label: Unit
+          type: { kind: gamepiece-select, inventory: board, filter: piece.property.owner == actor.id }
+        - input: dest
+          label: Cell
+          type:
+            kind: inventory-position
+            inventory: board
+            filter: 'cell.empty and reachable(input.unit, cell, 2, "orthogonal", cell.empty or cell.piece.property.owner == actor.id)'
+        - effect: move
+          from: { inventory: board, select: { id: { param: unit } } }
+          to: { inventory: board, at: { param: dest } }
+flow:
+  root:
+    kind: game
+    label: Grid Moves
+    hooks:
+      onEnter:
+        - effectRef: deal
+    children:
+      - kind: loop
+        id: rounds
+        count: 3
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+            grammar:
+              kind: choice
+              options:
+                - { kind: action, ref: place }
+                - { kind: action, ref: move }
+catalog:
+  entries:
+    - { typeId: unit, properties: { owner: "" }, quantity: 6 }
+`;
+
+  const gridModule = (): CompiledGameModule => {
+    const result = validate(yaml.load(SPEC));
+    if (!result.valid || !result.spec) throw new Error(JSON.stringify(result.errors, null, 2));
+    return assembleModule(result.spec, "grid-moves");
+  };
+
+  it("picks every cell from the engine's offered cells and completes", async () => {
+    const module = gridModule();
+    const cellKeys = new Set(Array.from({ length: 9 }, (_, i) => `${Math.floor(i / 3)}:${i % 3}`));
+    let moveDecisions = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const result = await playGame(options(module, { gameSeed: seed, policySeed: seed }));
+      expect(result.end.kind).toBe("complete");
+      const cellDecisions = decisions(result.transcript).filter((d) => d.inputId === "dest");
+      expect(cellDecisions.length).toBeGreaterThan(0);
+      for (const d of cellDecisions) {
+        expect(d.options).toBeDefined();
+        expect(d.options).toContain(d.value);
+        expect(cellKeys.has(d.value as string)).toBe(true);
+      }
+      moveDecisions += decisions(result.transcript).filter((d) => d.inputId === "unit").length;
+    }
+    expect(moveDecisions).toBeGreaterThan(0);
+  });
+
+  it("is deterministic: same seeds give an identical result", async () => {
+    const module = gridModule();
+    const [a, b] = await Promise.all([playGame(options(module)), playGame(options(module))]);
+    expect(b).toEqual(a);
+  });
+});
+
 describe("playGame failures", () => {
   const base = highCard();
 

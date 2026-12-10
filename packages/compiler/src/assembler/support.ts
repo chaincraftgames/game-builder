@@ -255,6 +255,22 @@ function checkMechanics(spec: ModularGameSpec, out: CompileIssue[]): void {
   });
 }
 
+/** `grid-row` is schema-only: neither the compiler nor the runtime places pieces with it. */
+function checkGridRowPlacements(value: unknown, path: string, out: CompileIssue[]): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => checkGridRowPlacements(item, `${path}[${i}]`, out));
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if ((value as Obj).kind === "grid-row") {
+    out.push(unsupportedIssue(path, `placement kind "grid-row"`, "Place pieces one at a time with `{ kind: grid-cell, row, col }`."));
+    return;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    checkGridRowPlacements(child, path === "" ? key : `${path}.${key}`, out);
+  }
+}
+
 /** Spec fields the schema accepts that no assembler reads. */
 const IGNORED_ACTION_FIELDS = ["requiredRoles", "interrupt", "availableInSubflows", "reactive"] as const;
 const IGNORED_PIECE_FIELDS = ["actionSlots", "mechanics", "reactiveSlots"] as const;
@@ -287,5 +303,6 @@ export function findUnsupported(spec: ModularGameSpec): CompileIssue[] {
   checkFlow(spec, issues);
   checkMechanics(spec, issues);
   checkIgnoredFields(spec, issues);
+  checkGridRowPlacements(spec, "", issues);
   return issues;
 }

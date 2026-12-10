@@ -84,6 +84,7 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  * **Input validation** (`ActionInput.validation`, value inputs only):
  * - `input.<id>`                  — this input's candidate answer, or an earlier input's answer
  * - `input.<id>.property.<prop>` — a property of the piece chosen by a single-piece gamepiece-select input
+ * - `input.<id>.row`, `input.<id>.col` — the 0-based grid cell of that piece, or of an inventory-position answer
  * - `actor.*`, `game.*`           — as for preconditions
  *
  * **Piece-slot context** (`ActionSlotSchema.preconditions`):
@@ -109,14 +110,25 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  * - `piece.typeId`                — the candidate piece's type ID
  * - `piece.faceValue`             — the face the piece is showing (pieces with a face table)
  * - `piece.faceUp`                — whether the piece is face-up
- * - `target.property.<id>`        — also the candidate piece (only `.property.<id>` is supported on `target`)
+ * - `piece.row`, `piece.col`      — the 0-based cell of the game- or player-scoped grid holding the piece (an error when it is not on a grid)
+ * - `target.property.<id>`        — also the candidate piece (`.property.<id>`, `.row` and `.col` are supported on `target`)
  * - `input.<id>`                  — an earlier input's answer (selector filters: the enclosing action's inputs)
  * - `input.<id>.property.<prop>` — a property of the piece chosen by a single-piece gamepiece-select input
+ * - `input.<id>.row`, `input.<id>.col` — the 0-based grid cell of that piece
  * - `actor.*`, `game.*`           — as for preconditions
+ *
+ * **Position filter** (`inventory-position.filter`, evaluated per candidate cell):
+ * - `cell.row`, `cell.col`        — the candidate cell's 0-based row and column
+ * - `cell.empty`                  — true when no piece is on the cell
+ * - `cell.piece.id`, `cell.piece.property.<id>` — the piece on the cell; the compiler rejects a read not guarded by `cell.empty or ...` or `not cell.empty and ...`
+ * - `input.<id>`                  — an earlier input's answer; `input.<id>.row` / `.col` give its grid cell
+ * - `actor.*`, `game.*`           — as for preconditions
+ * - `cell` stays bound inside aggregators, so `any(game.inventory.board, piece.row == cell.row)` compares each piece with the candidate cell
  *
  * **Effect values** (`{ expr }` in `set-state` / `update` values and `delta` / `mult`):
  * - `actor.*`, `game.*`, `input.<id>` — as for preconditions and input validation
  * - `source.property.<id>`        — the effect's `source` piece (requires a `source` field)
+ * - `source.row`, `source.col`    — the source piece's 0-based grid cell
  * - `target.property.<id>`         — the piece the effect is currently applying to (`update` only)
  * - `trigger.<field>`             — the triggering write (passives only)
  *
@@ -149,6 +161,16 @@ export type IntRange = z.infer<typeof IntRangeSchema>;
  * - `abs(x)` — absolute value: `abs(input.a - input.b)`
  * - `min(a, b, ...)`, `max(a, b, ...)` — smallest / largest of two or more numbers:
  *   `max(0, actor.property.hp - 3)`
+ * - `distance(from, to, mode)` — steps between two grid positions, ignoring blockers; `mode` is the
+ *   literal `"orthogonal"` or `"any"` (diagonals): `distance(input.unit, cell, "any") == 1`
+ * - `reachable(from, to, steps, mode, pass)` — true when a path of at most `steps` moves exists. `pass`
+ *   is tested for each cell the path goes through, with `cell` bound to it (not for `from` or `to`):
+ *   `cell.empty and reachable(input.unit, cell, 2, "orthogonal", cell.empty)`
+ * - `pathLength(from, to, mode, pass)` — fewest moves under the same rules, `Infinity` when there is no
+ *   path; searches the whole board, so prefer `reachable` for range checks
+ *
+ * `from` and `to` are positions: `cell`, `piece`, `target`, `source` or `input.<id>` (a single-piece
+ * gamepiece-select or inventory-position answer), on the same game- or player-scoped grid.
  *
  * Arithmetic operators are `+ - * / %`. `%` is mathematical modulo (the result takes the divisor's
  * sign, so `-1 % 6 == 5`); `/` and `%` by zero are errors.
@@ -194,16 +216,22 @@ export const ConditionExpressionSchema = z.string().describe(
     "Paths: game.property.<id>, actor.id, actor.seat (1-based seat number, 1 for the first player), actor.property.<id>, " +
     "player.id / player.seat / player.property.<id> (player-filter context or inside an aggregator over players), " +
     "piece.id / piece.property.<id> / piece.typeId / piece.faceValue / piece.faceUp (gamepiece-filter context or inside an aggregator over an inventory), " +
+    "piece.row / piece.col (0-based cell of the game- or player-scoped grid holding the piece; an error when it is not on a grid; also target.row, source.row), " +
     "target.property.<id> (only where the context supplies a target piece: the candidate in a gamepiece filter, the piece being updated in an update value; " +
     "aggregators never rebind it, so inside count(...) it is still the candidate), " +
     "input.<id> (input validation, selection filters and effect selector filters inside an action), " +
-    "input.<id>.property.<prop> (a property of the piece chosen by a single-piece gamepiece-select input). " +
+    "input.<id>.property.<prop> (a property of the piece chosen by a single-piece gamepiece-select input), " +
+    "input.<id>.row / input.<id>.col (0-based grid cell of that piece, or of an inventory-position answer), " +
+    "cell.row / cell.col / cell.empty / cell.piece.id / cell.piece.property.<id> (inventory-position filters only; " +
+    "cell.piece.* on an empty cell is an error, so the compiler rejects an unguarded read: use 'cell.empty or ...' or 'not cell.empty and ...'; cell stays bound inside aggregators). " +
     "Inventories (game.inventory.<id>, actor.inventory.<id>, player.inventory.<id>) are collections: " +
     "use them only inside aggregators, never with a '.count' suffix. " +
     "Aggregators take a collection ('players' or an inventory path) and an optional per-item " +
     "expression in which the item is 'player' or 'piece': count(c), count(c, expr), sum(c, expr), " +
     "all(c, expr), any(c, expr). if(cond, a, b) chooses between two values. " +
-    "abs(x) is the absolute value; min(a, b, ...) and max(a, b, ...) take two or more numbers.",
+    "abs(x) is the absolute value; min(a, b, ...) and max(a, b, ...) take two or more numbers. " +
+    "distance(from, to, mode), reachable(from, to, steps, mode, pass) and pathLength(from, to, mode, pass) measure and search a grid: " +
+    "from/to are cell, piece, target, source or input.<id>; mode is the literal \"orthogonal\" or \"any\"; pass is tested for each cell a path goes through, with cell bound to it.",
 );
 
 export type ConditionExpression = z.infer<typeof ConditionExpressionSchema>;

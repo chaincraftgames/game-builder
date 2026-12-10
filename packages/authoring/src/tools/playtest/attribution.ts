@@ -66,6 +66,8 @@ const SPEC_HINTS: Record<FaultCodeOf<"spec">, string> = {
   "move-destination-no-player": `A move into a player-scoped inventory ${ACTOR_HINT_TAIL} Add \`to.player\`.`,
   "move-destination-missing":
     "The move's `to.inventory` doesn't exist for the resolved player. Check the inventory id and its scope.",
+  "move-invalid-position":
+    "A move's `to.at` `{ param }` into a grid must name an `inventory-position` input (answers are `\"row:col\"` cells).",
   "shuffle-inventory-missing":
     "The shuffled inventory doesn't exist for this context. A player-scoped inventory needs an acting " +
     "player, so a flow hook can only shuffle game-scoped inventories.",

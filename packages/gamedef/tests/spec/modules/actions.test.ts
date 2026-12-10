@@ -580,6 +580,43 @@ describe("ActionsModuleSchema — selection inputs", () => {
     });
   });
 
+  it("accepts inventory-position with a filter", () => {
+    const result = ok({
+      actions: [
+        {
+          id: "deploy",
+          steps: [
+            {
+              input: "cell",
+              type: {
+                kind: "inventory-position",
+                inventory: "battleGrid",
+                filter: "cell.empty and cell.row < 2",
+              },
+            },
+            { effectRef: "x" },
+          ],
+        },
+      ],
+    });
+    const type = inputSteps(result.actions[0].steps)[0].type;
+    expect(type).toMatchObject({ kind: "inventory-position", filter: "cell.empty and cell.row < 2" });
+  });
+
+  it("rejects a non-string inventory-position filter", () => {
+    fail({
+      actions: [
+        {
+          id: "bad",
+          steps: [
+            { input: "cell", type: { kind: "inventory-position", inventory: "board", filter: true } },
+            { effectRef: "x" },
+          ],
+        },
+      ],
+    });
+  });
+
   it("accepts inventory-position with fromPlayer", () => {
     ok({
       actions: [

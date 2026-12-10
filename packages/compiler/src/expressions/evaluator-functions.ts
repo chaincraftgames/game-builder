@@ -10,6 +10,9 @@
 //   abs(x)
 //   min(a, b, ...)
 //   max(a, b, ...)
+//   distance(from, to, mode)
+//   reachable(from, to, steps, mode, pass)
+//   pathLength(from, to, mode, pass)   (see spatial-functions.ts)
 // A collection is `players` or an inventory path like actor.inventory.hand.
 // ---------------------------------------------------------------------------
 
@@ -22,11 +25,26 @@ import type {
 } from "#compiler/expressions/types.js";
 import { ExpressionError } from "#compiler/expressions/types.js";
 import { InternalFn } from "#compiler/expressions/evaluator.js";
+import { parseCellKey } from "#compiler/expressions/positions.js";
+import { compileSpatial } from "#compiler/expressions/spatial-functions.js";
+import type { PositionResolver } from "#compiler/expressions/spatial-functions.js";
 
 type CompileFn = (node: Expr) => InternalFn;
 
 /** Every function an expression may call; the authoring docs list these. */
-export const EXPRESSION_FUNCTIONS = ["count", "sum", "all", "any", "if", "abs", "min", "max"] as const;
+export const EXPRESSION_FUNCTIONS = [
+  "count",
+  "sum",
+  "all",
+  "any",
+  "if",
+  "abs",
+  "min",
+  "max",
+  "distance",
+  "reachable",
+  "pathLength",
+] as const;
 export type ExpressionFunction = (typeof EXPRESSION_FUNCTIONS)[number];
 
 function isExpressionFunction(fn: string): fn is ExpressionFunction {
@@ -41,6 +59,7 @@ export function compileCall(
   fn: string,
   args: Expr[],
   compile: CompileFn,
+  resolvePosition: PositionResolver,
 ): InternalFn {
   if (!isExpressionFunction(fn)) {
     throw new ExpressionError(`Unknown function '${fn}'`, 0);
@@ -52,6 +71,10 @@ export function compileCall(
     case "min":
     case "max":
       return compileNumeric(fn, args, compile);
+    case "distance":
+    case "reachable":
+    case "pathLength":
+      return compileSpatial(fn, args, compile, resolvePosition);
     case "count":
     case "sum":
     case "all":
@@ -105,10 +128,29 @@ function forEachItem(
     }
     return;
   }
-  for (const id of inventoryPieceIds(c.invFn(ctx))) {
+  const inventory = c.invFn(ctx);
+  const grid = gridOf(inventory);
+  if (grid) {
+    // Bind each piece's cell too, so piece.row / piece.col inside the lambda need no scan.
+    for (const [key, id] of Object.entries(grid.cells!)) {
+      if (id == null) continue;
+      item.boundPieceId = id;
+      item.boundPiecePosition = { pieceId: id, ...parseCellKey(key), inventory: grid };
+      if (visit(item)) return;
+    }
+    return;
+  }
+  for (const id of inventoryPieceIds(inventory)) {
     item.boundPieceId = id;
     if (visit(item)) return;
   }
+}
+
+/** The inventory when it is a grid (cells keyed "row:col"); other structures never have `cells`. */
+function gridOf(inv: unknown): InventoryLike | undefined {
+  if (inv == null || typeof inv !== "object") return undefined;
+  const obj = inv as InventoryLike;
+  return obj.cells && !obj.pieceIds && !obj.slots ? obj : undefined;
 }
 
 function inventoryPieceIds(inv: unknown): string[] {

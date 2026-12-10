@@ -32,6 +32,7 @@ import {
 import {
   referencedInputs,
   referencedInputPaths,
+  spatialPositionInputs,
 } from "#compiler/expressions/index.js";
 
 /** Player-supplied inputs per action; with the action choice this fills the 5-response submit cap. */
@@ -60,6 +61,11 @@ function mapActionInput(
         filter,
       );
     }
+  } else if (type.kind === "inventory-position" && typeof filter === "string") {
+    validate = compileSelectionFilter("inventory-position", step.input, filter, {
+      inventory: type.inventory,
+      fromPlayer: type.fromPlayer,
+    });
   } else if (step.validation != null) {
     validate = compileInputValidation(step.validation);
   }
@@ -86,6 +92,31 @@ function fail(
     code,
     `actions assembler: action "${actionId}" ${message}`,
   );
+}
+
+/** An `inventory-position` filter needs a grid inventory, and replaces `validation`. */
+function checkPositionInput(
+  spec: ModularGameSpec,
+  actionId: string,
+  step: ActionInput,
+): void {
+  const type = step.type as { kind: string; inventory?: string; filter?: unknown };
+  if (type.kind !== "inventory-position" || typeof type.filter !== "string") return;
+  if (step.validation != null) {
+    fail(
+      actionId,
+      `input "${step.input}" is an inventory-position; use 'filter' instead of 'validation'`,
+    );
+  }
+  const inventory = spec.inventories?.types.find((t) => t.id === type.inventory);
+  if (inventory && inventory.structure !== "grid") {
+    fail(
+      actionId,
+      `input "${step.input}" has a filter, but inventory "${type.inventory}" is not a grid ` +
+        `(structure "${inventory.structure}"); position filters support grid inventories only`,
+      CompileCode.Unsupported,
+    );
+  }
 }
 
 /** Earlier input ids this input's options depend on. Throws on any other reference. */
@@ -159,7 +190,10 @@ function actionExpressions(
   return out;
 }
 
-/** Only `input.<id>.property.<prop>` on a single-piece gamepiece-select input may extend an input path. */
+/**
+ * `input.<id>.property.<prop>` needs a single-piece gamepiece-select input; `input.<id>.row` / `.col`
+ * also accepts an inventory-position input.
+ */
 function checkInputPropertyPaths(
   spec: ModularGameSpec,
   action: SpecAction,
@@ -175,10 +209,30 @@ function checkInputPropertyPaths(
       const path = `input.${[id, ...rest].join(".")}`;
       const where = `expression "${expr}" reads ${path}`;
       const type = inputs.get(id)?.type as
-        | { kind: string; count?: number; ofType?: string }
+        | { kind: string; count?: number; ofType?: string; inventory?: string }
         | undefined;
       if (!type)
         fail(action.id, `${where}, but "${id}" is not an input of this action`);
+      if (rest.length === 1 && (rest[0] === "row" || rest[0] === "col")) {
+        const singlePiece =
+          type.kind === "gamepiece-select" && (type.count ?? 1) === 1;
+        if (!singlePiece && type.kind !== "inventory-position") {
+          fail(
+            action.id,
+            `${where}, but input "${id}" is neither a single-piece gamepiece-select nor an inventory-position input; ` +
+              `only those support input.${id}.${rest[0]}`,
+          );
+        }
+        const inventory = spec.inventories?.types.find((t) => t.id === type.inventory);
+        if (inventory && inventory.structure !== "grid") {
+          fail(
+            action.id,
+            `${where}, but input "${id}" selects from inventory "${inventory.id}", which is not a grid ` +
+              `(structure "${inventory.structure}"), so its pieces have no row or col`,
+          );
+        }
+        continue;
+      }
       if (type.kind !== "gamepiece-select" || (type.count ?? 1) !== 1) {
         fail(
           action.id,
@@ -189,7 +243,8 @@ function checkInputPropertyPaths(
       if (rest.length !== 2 || rest[0] !== "property") {
         fail(
           action.id,
-          `${where}; the only allowed form is input.${id}.property.<prop>`,
+          `${where}; the only allowed form is input.${id}.property.<prop> ` +
+            `(or input.${id}.row / input.${id}.col)`,
         );
       }
       const pieceType = type.ofType
@@ -202,6 +257,50 @@ function checkInputPropertyPaths(
         fail(
           action.id,
           `${where}, but gamepiece type "${pieceType.id}" (input "${id}" ofType) has no property "${rest[1]}"`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * An input passed as `from` / `to` to distance, reachable or pathLength must be a single-piece
+ * gamepiece-select or an inventory-position over a grid. A position answer carries no grid, so on a
+ * player-scoped grid (one board per player) the function could silently measure the wrong board.
+ */
+function checkSpatialInputs(spec: ModularGameSpec, action: SpecAction): void {
+  const inputs = new Map<string, ActionInput>();
+  for (const step of action.steps)
+    if ("input" in step) inputs.set(step.input, step);
+
+  for (const expr of actionExpressions(spec, action)) {
+    for (const id of spatialPositionInputs(expr)) {
+      const where = `expression "${expr}" passes input.${id} as a position`;
+      const type = inputs.get(id)?.type as
+        | { kind: string; count?: number; inventory?: string }
+        | undefined;
+      if (!type) fail(action.id, `${where}, but "${id}" is not an input of this action`);
+      const singlePiece = type.kind === "gamepiece-select" && (type.count ?? 1) === 1;
+      if (!singlePiece && type.kind !== "inventory-position") {
+        fail(
+          action.id,
+          `${where}, but input "${id}" is neither a single-piece gamepiece-select nor an inventory-position input`,
+        );
+      }
+      const inventory = spec.inventories?.types.find((t) => t.id === type.inventory);
+      if (inventory && inventory.structure !== "grid") {
+        fail(
+          action.id,
+          `${where}, but input "${id}" selects from inventory "${inventory.id}", which is not a grid ` +
+            `(structure "${inventory.structure}")`,
+        );
+      }
+      if (type.kind === "inventory-position" && inventory?.scope?.kind === "player") {
+        fail(
+          action.id,
+          `${where}, but inventory "${inventory.id}" is player-scoped, so the answer does not say which ` +
+            "player's grid it is on; position answers from player-scoped grids are not supported as spatial arguments",
+          CompileCode.Unsupported,
         );
       }
     }
@@ -224,6 +323,7 @@ function staticOptionCount(
       return numberOptionCount(type);
     case "player-select":
     case "gamepiece-select":
+    case "inventory-position":
       return "dynamic";
     default:
       return undefined;
@@ -384,6 +484,7 @@ function assembleAction(
             "(compare identities with piece.id / player.id)",
         );
       }
+      checkPositionInput(spec, action.id, step);
       const def = mapActionInput(
         step,
         inputDependencies(action.id, step, earlier),
@@ -403,6 +504,7 @@ function assembleAction(
     segments.map((s) => s.inputs),
   );
   checkInputPropertyPaths(spec, action);
+  checkSpatialInputs(spec, action);
 
   const precondition =
     typeof action.preconditions === "string"

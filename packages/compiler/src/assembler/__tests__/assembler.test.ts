@@ -594,6 +594,229 @@ describe("assembleActions — input dependencies", () => {
     );
   });
 
+  describe("inventory-position filters", () => {
+    const unit = { input: "unit", type: { kind: "gamepiece-select", inventory: "field" } };
+    const cell = (filter: string, extra: Record<string, unknown> = {}) => ({
+      input: "cell",
+      type: { kind: "inventory-position", inventory: "board", filter },
+      ...extra,
+    });
+    const withInventories = (steps: unknown[], structure = "grid") => ({
+      ...specWithSteps(steps),
+      inventories: { types: [{ id: "board", structure }] },
+    }) as unknown as Parameters<typeof assembleActions>[0];
+
+    it("compiles the filter into validate and strips it from the type", () => {
+      const actions = assembleActions(withInventories([cell("cell.empty and cell.row < 2")]), {});
+      const [input] = actions.attack.segments[0].inputs;
+      expect(input.validate).toEqual(expect.any(Function));
+      expect(input.type).toEqual({ kind: "inventory-position", inventory: "board" });
+      expect(input.dependsOn).toBeUndefined();
+    });
+
+    it("emits dependsOn for an earlier input read through input.<id>.row", () => {
+      const actions = assembleActions(
+        withInventories([unit, cell("cell.empty and input.unit.row == cell.row")]),
+        {},
+      );
+      expect(actions.attack.segments[0].inputs[1].dependsOn).toEqual(["unit"]);
+    });
+
+    it("emits dependsOn when the earlier input is read inside an aggregator lambda", () => {
+      const actions = assembleActions(
+        withInventories([unit, cell("any(game.inventory.board, piece.row == input.unit.row)")]),
+        {},
+      );
+      expect(actions.attack.segments[0].inputs[1].dependsOn).toEqual(["unit"]);
+    });
+
+    it("rejects a reference to a later input", () => {
+      expect(() =>
+        assembleActions(withInventories([cell("input.unit.row == cell.row"), unit]), {}),
+      ).toThrow(/input "cell" references "unit", which is not an earlier input/);
+    });
+
+    it("rejects a filter on a non-grid inventory as unsupported", () => {
+      expect(() => assembleActions(withInventories([cell("cell.empty")], "none"), {})).toThrow(
+        /inventory "board" is not a grid \(structure "none"\)/,
+      );
+    });
+
+    it("rejects a cell.piece read that is not guarded against an empty cell", () => {
+      expect(() =>
+        assembleActions(withInventories([cell("cell.piece.property.owner != actor.id")]), {}),
+      ).toThrow(/'cell.piece' is read where the cell may be empty/);
+    });
+
+    it("accepts a cell.piece read behind a guard", () => {
+      expect(() =>
+        assembleActions(withInventories([cell("cell.empty or cell.piece.property.owner != actor.id")]), {}),
+      ).not.toThrow();
+    });
+
+    it("rejects 'validation' beside a position filter", () => {
+      expect(() =>
+        assembleActions(withInventories([cell("cell.empty", { validation: "true" })]), {}),
+      ).toThrow(/input "cell" is an inventory-position; use 'filter' instead of 'validation'/);
+    });
+
+    it("rejects a cell root in a validation expression", () => {
+      const noFilter = { input: "cell", type: { kind: "inventory-position", inventory: "board" }, validation: "cell.empty" };
+      expect(() => assembleActions(withInventories([noFilter]), {})).toThrow(
+        /'cell' is not available in this context/,
+      );
+    });
+
+    it("allows input.<id>.row / .col on a single-piece gamepiece-select and an inventory-position input", () => {
+      const reader = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: "input.n != input.unit.row and input.n != input.dest.col" };
+      const dest = { input: "dest", type: { kind: "inventory-position", inventory: "board" } };
+      expect(() => assembleActions(withInventories([unit, dest, reader]), {})).not.toThrow();
+    });
+
+    it("rejects input.<id>.row on a number input", () => {
+      const roll = { input: "roll", type: { kind: "number", min: 1, max: 6 } };
+      const reader = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: "input.n != input.roll.row" };
+      expect(() => assembleActions(withInventories([roll, reader]), {})).toThrow(
+        /input "roll" is neither a single-piece gamepiece-select nor an inventory-position input/,
+      );
+    });
+
+    const rowReader = {
+      input: "n",
+      type: { kind: "number", min: 0, max: 2 },
+      validation: "input.n != input.unit.row",
+    };
+    const boardUnit = { input: "unit", type: { kind: "gamepiece-select", inventory: "board" } };
+
+    it("allows input.<id>.row when the gamepiece-select reads from a grid inventory", () => {
+      expect(() => assembleActions(withInventories([boardUnit, rowReader], "grid"), {})).not.toThrow();
+    });
+
+    it("rejects input.<id>.row when the gamepiece-select reads from a non-grid inventory", () => {
+      expect(() => assembleActions(withInventories([boardUnit, rowReader], "none"), {})).toThrow(
+        /input "unit" selects from inventory "board", which is not a grid \(structure "none"\)/,
+      );
+    });
+
+    it("rejects input.<id>.row on a non-grid inventory when the read is in a named effect", () => {
+      const spec = {
+        ...withInventories([boardUnit, { effectRef: "useRow" }], "none"),
+        effects: { effects: [{ id: "useRow", effect: "set-state", path: "game.property.x", value: { expr: "input.unit.row" } }] },
+      } as unknown as Parameters<typeof assembleActions>[0];
+      expect(() => assembleActions(spec, {})).toThrow(/which is not a grid/);
+    });
+
+    it("rejects input.<id>.row on a multi-piece gamepiece-select", () => {
+      const many = { input: "many", type: { kind: "gamepiece-select", inventory: "field", count: 2 } };
+      const reader = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: "input.n != input.many.row" };
+      expect(() => assembleActions(withInventories([many, reader]), {})).toThrow(
+        /input "many" is neither a single-piece gamepiece-select nor an inventory-position input/,
+      );
+    });
+
+    describe("spatial functions", () => {
+      const scoped = (steps: unknown[], scope: "game" | "player", structure = "grid") =>
+        ({
+          ...specWithSteps(steps),
+          inventories: { types: [{ id: "board", structure, scope: { kind: scope } }] },
+        }) as unknown as Parameters<typeof assembleActions>[0];
+      const pick = (id: string, kind = "inventory-position") => ({
+        input: id,
+        type: { kind, inventory: "board" },
+      });
+
+      it("emits dependsOn for reachable and distance filters that read an earlier input", () => {
+        for (const filter of [
+          'cell.empty and reachable(input.unit, cell, 2, "orthogonal", cell.empty)',
+          'distance(input.unit, cell, "any") == 1',
+          'pathLength(input.unit, cell, "orthogonal", cell.empty) <= 3',
+        ]) {
+          const actions = assembleActions(scoped([unit, cell(filter)], "game"), {});
+          expect(actions.attack.segments[0].inputs[1].dependsOn).toEqual(["unit"]);
+        }
+      });
+
+      it("compiles a pass lambda that reads cell inside a filter", () => {
+        const filter = 'reachable(input.unit, cell, 3, "any", cell.empty or cell.piece.property.owner == actor.id)';
+        expect(() => assembleActions(scoped([unit, cell(filter)], "game"), {})).not.toThrow();
+      });
+
+      it("rejects an unguarded cell.piece read in a pass lambda even when an outer guard exists", () => {
+        const filter =
+          'not cell.empty and reachable(input.unit, cell, 3, "any", cell.piece.property.owner == actor.id)';
+        expect(() => assembleActions(scoped([unit, cell(filter)], "game"), {})).toThrow(
+          /'cell.piece' is read where the cell may be empty/,
+        );
+      });
+
+      it("accepts a position answer from a game-scoped grid as a spatial argument", () => {
+        const check = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: 'distance(input.dest, input.unit, "any") <= 1' };
+        expect(() => assembleActions(scoped([pick("unit", "gamepiece-select"), pick("dest"), check], "game"), {})).not.toThrow();
+      });
+
+      it("rejects a position answer from a player-scoped grid as a spatial argument", () => {
+        const check = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: 'distance(input.dest, input.unit, "any") <= 1' };
+        expect(() =>
+          assembleActions(scoped([pick("unit", "gamepiece-select"), pick("dest"), check], "player"), {}),
+        ).toThrow(/inventory "board" is player-scoped/);
+      });
+
+      it("allows a piece on a player-scoped grid as a spatial argument", () => {
+        const check = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: 'distance(input.unit, input.other, "any") <= 1' };
+        expect(() =>
+          assembleActions(scoped([pick("unit", "gamepiece-select"), pick("other", "gamepiece-select"), check], "player"), {}),
+        ).not.toThrow();
+      });
+
+      it("rejects a spatial argument that is not a position input", () => {
+        const roll = { input: "roll", type: { kind: "number", min: 1, max: 6 } };
+        const check = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: 'distance(input.roll, input.unit, "any") <= 1' };
+        expect(() => assembleActions(scoped([roll, pick("unit", "gamepiece-select"), check], "game"), {})).toThrow(
+          /input "roll" is neither a single-piece gamepiece-select nor an inventory-position input/,
+        );
+      });
+
+      it("allows a piece chosen from a non-grid inventory to land on a cell chosen by a board-relative filter", () => {
+        const card = { input: "card", type: { kind: "gamepiece-select", inventory: "hand" } };
+        const landing = cell(
+          'cell.empty and any(game.inventory.board, piece.property.owner == actor.id and distance(piece, cell, "any") == 1)',
+        );
+        const spec = {
+          ...specWithSteps([card, landing]),
+          inventories: {
+            types: [
+              { id: "hand", structure: "bag", scope: { kind: "player" } },
+              { id: "board", structure: "grid", scope: { kind: "game" } },
+            ],
+          },
+        } as unknown as Parameters<typeof assembleActions>[0];
+        expect(() => assembleActions(spec, {})).not.toThrow();
+      });
+
+      it("rejects a piece from a non-grid inventory as a spatial argument, since it has no position", () => {
+        const card = { input: "card", type: { kind: "gamepiece-select", inventory: "hand" } };
+        const landing = cell('distance(input.card, cell, "any") <= 2');
+        const spec = {
+          ...specWithSteps([card, landing]),
+          inventories: {
+            types: [
+              { id: "hand", structure: "bag", scope: { kind: "player" } },
+              { id: "board", structure: "grid", scope: { kind: "game" } },
+            ],
+          },
+        } as unknown as Parameters<typeof assembleActions>[0];
+        expect(() => assembleActions(spec, {})).toThrow(/inventory "hand", which is not a grid/);
+      });
+
+      it("rejects a spatial argument naming a non-grid inventory", () => {
+        const check = { input: "n", type: { kind: "number", min: 0, max: 2 }, validation: 'distance(input.unit, input.dest, "any") <= 1' };
+        expect(() => assembleActions(scoped([pick("unit", "gamepiece-select"), pick("dest"), check], "game", "none"), {})).toThrow(
+          /which is not a grid/,
+        );
+      });
+    });
+  });
+
   it("rejects a number input whose min exceeds its max", () => {
     const bad = { input: "n", type: { kind: "number", min: 6, max: 1 } };
     expect(() => assembleActions(specWithSteps([bad]), {})).toThrow(

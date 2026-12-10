@@ -5,8 +5,9 @@
 // against synthetic EvalContext snapshots.
 // ---------------------------------------------------------------------------
 
-import { compileExpression, compilePredicate, parseExpression, ExpressionError, EXPRESSION_FUNCTIONS, referencedInputs, referencedInputPaths } from '../index.js';
-import type { EvalContext } from '../index.js';
+import { compileExpression, compilePredicate, parseExpression, ExpressionError, EXPRESSION_FUNCTIONS, referencedInputs, referencedInputPaths, spatialPositionInputs } from '../index.js';
+import type { EvalContext, InventoryLike } from '../index.js';
+import { positionOfPiece } from '../positions.js';
 
 // --- Test helpers -----------------------------------------------------------
 
@@ -856,6 +857,597 @@ describe("seat paths", () => {
 
   it("throws on player.seat when no player is bound", () => {
     expect(() => compileExpression("player.seat")(makeCtx())).toThrow("boundPlayerId");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Grid positions: piece.row / piece.col, input.<id>.row / .col, and the cell root
+// ---------------------------------------------------------------------------
+
+describe("grid positions", () => {
+  // board (game grid): u1 at 0:0 (alice's), u2 at 1:0 (bob's), 0:1 and 1:1 empty.
+  // alice's own grid holds u3 at 2:1. card-1 sits in a hand, on no grid.
+  const gridCtx = (overrides: Partial<EvalContext> = {}) => {
+    const base = makeCtx();
+    return makeCtx({
+      gameInventories: {
+        ...base.gameInventories,
+        board: { structure: "grid", cells: { "0:0": "u1", "1:0": "u2", "0:1": null, "1:1": null } },
+      },
+      players: {
+        ...base.players,
+        alice: {
+          ...base.players.alice,
+          inventories: {
+            ...base.players.alice.inventories,
+            field: { structure: "grid", cells: { "0:0": null, "2:1": "u3" } },
+          },
+        },
+      },
+      gamepieces: {
+        ...base.gamepieces,
+        u1: { typeId: "unit", properties: { owner: "alice" } },
+        u2: { typeId: "unit", properties: { owner: "bob" } },
+        u3: { typeId: "unit", properties: { owner: "alice" } },
+      },
+      ...overrides,
+    });
+  };
+  const refMissing = expect.objectContaining({ code: "expression-ref-missing" });
+
+  describe("piece.row / piece.col", () => {
+    it("reads the 0-based cell of the bound piece on a game-scoped grid", () => {
+      const ctx = gridCtx({ boundPieceId: "u2" });
+      expect(compileExpression("piece.row")(ctx)).toBe(1);
+      expect(compileExpression("piece.col")(ctx)).toBe(0);
+    });
+
+    it("finds a piece on a player-scoped grid", () => {
+      const ctx = gridCtx({ boundPieceId: "u3" });
+      expect(compileExpression("piece.row")(ctx)).toBe(2);
+      expect(compileExpression("piece.col")(ctx)).toBe(1);
+    });
+
+    it("falls back to the target piece outside an aggregator", () => {
+      expect(compileExpression("piece.row")(gridCtx({ targetPieceId: "u2" }))).toBe(1);
+    });
+
+    it("reads target.row / target.col and source.row / source.col", () => {
+      const ctx = gridCtx({ targetPieceId: "u3", sourcePieceId: "u2" });
+      expect(compileExpression("target.row")(ctx)).toBe(2);
+      expect(compileExpression("target.col")(ctx)).toBe(1);
+      expect(compileExpression("source.row")(ctx)).toBe(1);
+      expect(compileExpression("source.col")(ctx)).toBe(0);
+    });
+
+    it("works in arithmetic and comparisons", () => {
+      expect(compilePredicate("target.row > source.row")(gridCtx({ targetPieceId: "u3", sourcePieceId: "u2" }))).toBe(true);
+      expect(compileExpression("target.row * 10 + target.col")(gridCtx({ targetPieceId: "u3" }))).toBe(21);
+    });
+
+    it("is the bound piece's cell inside an aggregator", () => {
+      const ctx = gridCtx();
+      expect(compileExpression("count(game.inventory.board, piece.col == 0)")(ctx)).toBe(2);
+      expect(compileExpression("sum(game.inventory.board, piece.row)")(ctx)).toBe(1);
+    });
+
+    it("throws expression-ref-missing for a piece on no grid", () => {
+      expect(() => compileExpression("piece.row")(gridCtx({ boundPieceId: "card-1" }))).toThrow(refMissing);
+      expect(() => compileExpression("target.col")(gridCtx({ targetPieceId: "card-1" }))).toThrow(refMissing);
+      expect(() => compileExpression("source.row")(gridCtx({ sourcePieceId: "card-1" }))).toThrow(refMissing);
+    });
+
+    it("throws for a piece that is not in the session", () => {
+      expect(() => compileExpression("piece.row")(gridCtx({ boundPieceId: "ghost" }))).toThrow(refMissing);
+    });
+  });
+
+  describe("input.<id>.row / input.<id>.col", () => {
+    it("reads the cell of the piece chosen by a gamepiece-select answer, via input and param", () => {
+      const ctx = gridCtx({ params: { unit: "u3" } });
+      expect(compileExpression("input.unit.row")(ctx)).toBe(2);
+      expect(compileExpression("param.unit.col")(ctx)).toBe(1);
+    });
+
+    it("reads the cell of an inventory-position answer", () => {
+      const ctx = gridCtx({ params: { dest: "1:1" } });
+      expect(compileExpression("input.dest.row")(ctx)).toBe(1);
+      expect(compileExpression("input.dest.col")(ctx)).toBe(1);
+    });
+
+    it("compares an answer's cell with the candidate cell", () => {
+      const base = gridCtx({ params: { unit: "u2" } });
+      const ctx = { ...base, boundCell: { row: 1, col: 1, pieceId: null, inventory: base.gameInventories.board } };
+      expect(compilePredicate("input.unit.row == cell.row and input.unit.col != cell.col")(ctx)).toBe(true);
+    });
+
+    it("leaves plain input.X unchanged", () => {
+      expect(compileExpression("input.dest")(gridCtx({ params: { dest: "1:1" } }))).toBe("1:1");
+    });
+
+    it.each([
+      ["an unknown id that is not a cell", "ghost"],
+      ["a malformed cell", "1-1"],
+      ["a number", 4],
+      ["null", null],
+    ])("throws expression-ref-missing when the answer is %s", (_label, answer) => {
+      expect(() => compileExpression("input.x.row")(gridCtx({ params: { x: answer } }))).toThrow(refMissing);
+    });
+
+    it("throws expression-ref-missing for a piece answer that is on no grid", () => {
+      expect(() => compileExpression("input.x.row")(gridCtx({ params: { x: "card-1" } }))).toThrow(refMissing);
+    });
+
+    it("throws expression-ref-missing when the input was not answered", () => {
+      expect(() => compileExpression("input.x.col")(gridCtx({ params: {} }))).toThrow(refMissing);
+    });
+
+    it("throws when no action inputs are in context", () => {
+      expect(() => compileExpression("input.x.row")(gridCtx())).toThrow("no action inputs");
+    });
+  });
+
+  describe("piece positions bound by an aggregator over a grid", () => {
+    // The trap sits before the board, so any scan of the game inventories reaches it first.
+    const trapCtx = (overrides: Partial<EvalContext> = {}) => {
+      const ctx = gridCtx(overrides);
+      const trap = {
+        structure: "grid",
+        get cells(): never {
+          throw new Error("scanned an unrelated inventory");
+        },
+      } as unknown as InventoryLike;
+      return { ...ctx, gameInventories: { trap, ...ctx.gameInventories } };
+    };
+
+    it("reads piece.row / piece.col inside the lambda without scanning other inventories", () => {
+      expect(compileExpression("count(game.inventory.board, piece.col == 0)")(trapCtx())).toBe(2);
+      expect(compileExpression("sum(game.inventory.board, piece.row)")(trapCtx())).toBe(1);
+    });
+
+    it("still scans for target.row, which no aggregator binds", () => {
+      expect(() => compileExpression("target.row")(trapCtx({ targetPieceId: "u1" }))).toThrow(
+        "scanned an unrelated inventory",
+      );
+    });
+
+    it("does not reuse the outer piece's cell inside an aggregator over a non-grid inventory", () => {
+      const ctx = gridCtx();
+      ctx.players.alice.inventories.hand = { pieceIds: ["u3"] }; // u3 is on alice's field grid at 2:1
+      expect(compileExpression("sum(game.inventory.board, sum(actor.inventory.hand, piece.row))")(ctx)).toBe(4);
+    });
+
+    it("throws for an inner piece on no grid rather than returning the outer piece's cell", () => {
+      const fn = compileExpression("any(game.inventory.board, count(actor.inventory.hand, piece.row == 0) == 0)");
+      expect(() => fn(gridCtx())).toThrow(refMissing);
+    });
+
+    it("rebinds the cell for each piece of a nested grid aggregator", () => {
+      const fn = compileExpression("sum(game.inventory.board, sum(actor.inventory.field, piece.row * 10 + piece.col))");
+      expect(fn(gridCtx())).toBe(42); // two board pieces x u3 at 2:1
+    });
+  });
+
+  describe("positionOfPiece", () => {
+    it("returns the grid the piece is on, by reference", () => {
+      const ctx = gridCtx();
+      expect(positionOfPiece(ctx, "u2")).toMatchObject({ row: 1, col: 0 });
+      expect(positionOfPiece(ctx, "u2").inventory).toBe(ctx.gameInventories.board);
+    });
+
+    it("tells apart a player-scoped grid that shares an id across players", () => {
+      const ctx = gridCtx();
+      ctx.players.bob.inventories.field = { structure: "grid", cells: { "0:0": "u2" } };
+      expect(positionOfPiece(ctx, "u3").inventory).toBe(ctx.players.alice.inventories.field);
+      expect(positionOfPiece(ctx, "u2").inventory).toBe(ctx.gameInventories.board);
+      expect(positionOfPiece(ctx, "u3").inventory).not.toBe(ctx.players.bob.inventories.field);
+    });
+
+    it("throws expression-ref-missing for a piece on no grid", () => {
+      expect(() => positionOfPiece(gridCtx(), "card-1")).toThrow(refMissing);
+    });
+  });
+
+  describe("cell root", () => {
+    const at = (row: number, col: number, pieceId: string | null) => {
+      const ctx = gridCtx();
+      return { ...ctx, boundCell: { row, col, pieceId, inventory: ctx.gameInventories.board } };
+    };
+
+    it("reads row and col", () => {
+      expect(compileExpression("cell.row")(at(1, 0, "u2"))).toBe(1);
+      expect(compileExpression("cell.col")(at(1, 0, "u2"))).toBe(0);
+    });
+
+    it("reports whether the cell is empty", () => {
+      expect(compileExpression("cell.empty")(at(0, 1, null))).toBe(true);
+      expect(compileExpression("cell.empty")(at(0, 0, "u1"))).toBe(false);
+    });
+
+    it("reads the piece on an occupied cell", () => {
+      expect(compileExpression("cell.piece.id")(at(0, 0, "u1"))).toBe("u1");
+      expect(compileExpression("cell.piece.property.owner")(at(1, 0, "u2"))).toBe("bob");
+      expect(compileExpression("cell.piece.property.missing")(at(1, 0, "u2"))).toBeUndefined();
+    });
+
+    it.each(["cell.piece.id", "cell.piece.property.owner"])(
+      "throws expression-ref-missing for %s on an empty cell",
+      (path) => {
+        expect(() => compileExpression(path)(at(0, 1, null))).toThrow(refMissing);
+      },
+    );
+
+    it("lets 'cell.empty or ...' guard the piece path on an empty cell", () => {
+      const fn = compilePredicate("cell.empty or cell.piece.property.owner != actor.id");
+      expect(fn(at(0, 1, null))).toBe(true);
+      expect(fn(at(0, 0, "u1"))).toBe(false);
+      expect(fn(at(1, 0, "u2"))).toBe(true);
+      expect(compilePredicate("not cell.empty and cell.piece.property.owner == actor.id")(at(0, 0, "u1"))).toBe(true);
+    });
+
+    it("throws expression-unbound-root when no cell is bound", () => {
+      expect(() => compileExpression("cell.row")(gridCtx())).toThrow(
+        expect.objectContaining({ code: "expression-unbound-root" }),
+      );
+    });
+
+    it.each(["cell.piece", "cell.piece.typeId", "cell.nope", "cell"])(
+      "throws expression-path-invalid for %s on an occupied cell",
+      (path) => {
+        expect(() => compileExpression(path)(at(0, 0, "u1"))).toThrow(
+          expect.objectContaining({ code: "expression-path-invalid" }),
+        );
+      },
+    );
+
+    it("stays bound inside an aggregator lambda", () => {
+      const ctx = at(0, 1, null);
+      const ownsPieceInRow = "any(game.inventory.board, piece.property.owner == actor.id and piece.row == cell.row)";
+      expect(compilePredicate(ownsPieceInRow)(ctx)).toBe(true);
+      expect(compilePredicate(ownsPieceInRow)(at(1, 1, null))).toBe(false);
+      expect(compileExpression("count(game.inventory.board, piece.col == cell.col)")(ctx)).toBe(0);
+      expect(compileExpression("count(game.inventory.board, piece.col == cell.col)")(at(0, 0, "u1"))).toBe(2);
+    });
+
+    it("is available to checkRoots only when the context lists it", () => {
+      expect(() => compileExpression("cell.row < 2", ["game", "actor", "input", "cell"])).not.toThrow();
+      expect(() => compileExpression("cell.row < 2", ["game", "actor", "input"])).toThrow(
+        "'cell' is not available in this context",
+      );
+    });
+  });
+
+  it("finds input references inside aggregator lambdas", () => {
+    expect(
+      referencedInputs("cell.empty and any(game.inventory.board, piece.row == input.unit.row)"),
+    ).toEqual(["unit"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Spatial functions: distance, reachable, pathLength
+// ---------------------------------------------------------------------------
+
+describe("spatial functions", () => {
+  // Rows of a game-scoped board: "." empty, "U" the moving unit (alice's), "F" a friend (alice's),
+  // "E" an enemy (bob's). alice is the actor.
+  const board = (rows: string[], overrides: Partial<EvalContext> = {}): EvalContext => {
+    const cells: Record<string, string | null> = {};
+    const gamepieces: EvalContext["gamepieces"] = {};
+    rows.forEach((line, row) =>
+      [...line].forEach((ch, col) => {
+        if (ch === ".") {
+          cells[`${row}:${col}`] = null;
+          return;
+        }
+        const id = ch === "U" ? "unit" : `${ch}${row}${col}`;
+        cells[`${row}:${col}`] = id;
+        gamepieces[id] = { typeId: "unit", properties: { owner: ch === "E" ? "bob" : "alice", speed: 2 } };
+      }),
+    );
+    const base = makeCtx();
+    return makeCtx({
+      gameInventories: { ...base.gameInventories, board: { structure: "grid", cells } },
+      gamepieces,
+      params: { unit: "unit" },
+      ...overrides,
+    });
+  };
+  const withCell = (ctx: EvalContext, row: number, col: number): EvalContext => {
+    const grid = ctx.gameInventories.board;
+    return { ...ctx, boundCell: { row, col, pieceId: grid.cells![`${row}:${col}`] ?? null, inventory: grid } };
+  };
+  /** Evaluates `expr` with the candidate cell bound. */
+  const at = (expr: string, ctx: EvalContext, row: number, col: number) =>
+    compileExpression(expr)(withCell(ctx, row, col));
+
+  const open = ["U....", ".....", ".....", ".....", "....."];
+  const refMissing = expect.objectContaining({ code: "expression-ref-missing" });
+  const OPEN = 'reachable(input.unit, cell, 2, "orthogonal", cell.empty)';
+
+  describe("distance", () => {
+    it("is Manhattan in orthogonal mode and Chebyshev in any mode", () => {
+      const ctx = board(open);
+      expect(at('distance(input.unit, cell, "orthogonal")', ctx, 2, 3)).toBe(5);
+      expect(at('distance(input.unit, cell, "any")', ctx, 2, 3)).toBe(3);
+      expect(at('distance(cell, input.unit, "any")', ctx, 2, 3)).toBe(3);
+      expect(at('distance(input.unit, cell, "any")', ctx, 0, 0)).toBe(0);
+    });
+
+    it("ignores blockers", () => {
+      const ctx = board(["UEEEE", "EEEEE"]);
+      expect(at('distance(input.unit, cell, "orthogonal")', ctx, 1, 4)).toBe(5);
+    });
+
+    it("reads piece, target and source positions", () => {
+      const ctx = board(["U.E.."], { targetPieceId: "E02", sourcePieceId: "unit" });
+      expect(compileExpression('distance(source, target, "orthogonal")')(ctx)).toBe(2);
+    });
+
+    it("compares each piece with the candidate cell inside an aggregator", () => {
+      const ctx = board(["U....", "...E."]);
+      const adjacentEnemy = 'any(game.inventory.board, piece.property.owner != actor.id and distance(piece, cell, "any") == 1)';
+      expect(at(adjacentEnemy, ctx, 0, 3)).toBe(true);
+      expect(at(adjacentEnemy, ctx, 0, 1)).toBe(false);
+    });
+
+    it("throws expression-ref-missing for positions on different grids", () => {
+      const ctx = board(open);
+      ctx.players.alice.inventories.field = { structure: "grid", cells: { "0:0": "other" } };
+      ctx.gamepieces.other = { typeId: "unit", properties: { owner: "alice" } };
+      const fn = compileExpression('distance(input.unit, input.other, "any")');
+      expect(() => fn({ ...ctx, params: { unit: "unit", other: "other" } })).toThrow(refMissing);
+    });
+  });
+
+  describe("grid borrowing", () => {
+    it("filters landing cells for a piece held in a hand, measuring from the pieces on the board", () => {
+      const ctx = board(["U....", "....."], { params: { card: "card-1" } });
+      const landing =
+        'cell.empty and any(game.inventory.board, piece.property.owner == actor.id and distance(piece, cell, "orthogonal") == 1)';
+      expect(at(landing, ctx, 0, 1)).toBe(true);
+      expect(at(landing, ctx, 1, 0)).toBe(true);
+      expect(at(landing, ctx, 1, 3)).toBe(false);
+    });
+
+    it("throws expression-ref-missing when the piece in hand itself is a position argument", () => {
+      const ctx = board(open, { params: { card: "card-1" } });
+      ctx.gamepieces["card-1"] = { typeId: "card", properties: {} }; // held in alice's hand, on no grid
+      expect(() => at('distance(input.card, cell, "any")', ctx, 0, 1)).toThrow(refMissing);
+    });
+
+    it("lets a position answer borrow the grid of a piece or of the candidate cell", () => {
+      const ctx = board(open, { params: { unit: "unit", dest: "2:3" } });
+      expect(compileExpression('distance(input.dest, input.unit, "any")')(ctx)).toBe(3);
+      expect(compileExpression('reachable(input.unit, input.dest, 5, "orthogonal", true)')(ctx)).toBe(true);
+      expect(compileExpression('reachable(input.unit, input.dest, 4, "orthogonal", true)')(ctx)).toBe(false);
+      expect(at('distance(input.dest, cell, "orthogonal")', ctx, 0, 3)).toBe(2);
+    });
+
+    it("throws expression-ref-missing when neither position has a grid", () => {
+      const ctx = board(open, { params: { a: "0:0", b: "1:1" } });
+      expect(() => compileExpression('distance(input.a, input.b, "any")')(ctx)).toThrow(refMissing);
+      expect(() => compileExpression('pathLength(input.a, input.b, "any", true)')(ctx)).toThrow(refMissing);
+    });
+
+    it("throws expression-ref-missing when a search starts outside the grid", () => {
+      const ctx = board(open, { params: { unit: "unit", a: "9:9" } });
+      expect(() => compileExpression('reachable(input.a, input.unit, 3, "any", true)')(ctx)).toThrow(refMissing);
+    });
+  });
+
+  describe("reachable", () => {
+    it("reaches cells within the step limit on an open board", () => {
+      const ctx = board(open);
+      expect(at(OPEN, ctx, 0, 2)).toBe(true);
+      expect(at(OPEN, ctx, 1, 1)).toBe(true);
+      expect(at(OPEN, ctx, 0, 3)).toBe(false);
+      expect(at(OPEN, ctx, 4, 4)).toBe(false);
+    });
+
+    it("counts diagonal steps only in any mode", () => {
+      const ctx = board(open);
+      expect(at('reachable(input.unit, cell, 2, "any", cell.empty)', ctx, 2, 2)).toBe(true);
+      expect(at(OPEN, ctx, 2, 2)).toBe(false);
+    });
+
+    it("takes the budget from a property expression", () => {
+      const ctx = board(open);
+      const budget = 'reachable(input.unit, cell, input.unit.property.speed + actor.property.score, "orthogonal", cell.empty)';
+      expect(at(budget, ctx, 0, 4)).toBe(true);
+      expect(at(budget, ctx, 1, 4)).toBe(false);
+    });
+
+    it("is blocked by cells that fail pass, and goes around them", () => {
+      const ctx = board(["UE...", ".E...", "....."]);
+      const pass = (steps: number) => `reachable(input.unit, cell, ${steps}, "orthogonal", cell.empty)`;
+      expect(at(pass(5), ctx, 0, 2)).toBe(false);
+      expect(at(pass(6), ctx, 0, 2)).toBe(true);
+      expect(at('reachable(input.unit, cell, 4, "any", cell.empty)', ctx, 0, 2)).toBe(true);
+      expect(at('reachable(input.unit, cell, 3, "any", cell.empty)', ctx, 0, 2)).toBe(false);
+    });
+
+    it("cannot get through a wall however many steps it has", () => {
+      const ctx = board(["UE...", ".E...", ".E..."]);
+      expect(at('reachable(input.unit, cell, 50, "any", cell.empty)', ctx, 0, 3)).toBe(false);
+    });
+
+    it("passes through own pieces when pass allows them", () => {
+      const ctx = board(["UF..."]);
+      const throughOwn = 'reachable(input.unit, cell, 3, "orthogonal", cell.empty or cell.piece.property.owner == actor.id)';
+      expect(at(throughOwn, ctx, 0, 3)).toBe(true);
+      expect(at('reachable(input.unit, cell, 3, "orthogonal", cell.empty)', ctx, 0, 3)).toBe(false);
+    });
+
+    it("does not check the destination or the start with pass", () => {
+      const ctx = board(["UE..."]);
+      expect(at('reachable(input.unit, cell, 1, "orthogonal", false)', ctx, 0, 1)).toBe(true);
+      expect(at('reachable(input.unit, cell, 2, "orthogonal", false)', ctx, 0, 2)).toBe(false);
+    });
+
+    it("rebinds cell inside pass, shadowing the candidate", () => {
+      // The candidate (2,0) is in row 2; the only intermediate cell of the 2-step path is (1,0), in row 1.
+      const ctx = board(open);
+      expect(at('reachable(input.unit, cell, 2, "orthogonal", cell.row == 1)', ctx, 2, 0)).toBe(true);
+      expect(at('reachable(input.unit, cell, 2, "orthogonal", cell.row == 2)', ctx, 2, 0)).toBe(false);
+    });
+
+    it("is true for the start cell with a zero budget and false for a negative one", () => {
+      const ctx = board(open);
+      expect(at('reachable(input.unit, input.unit, 0, "any", true)', ctx, 0, 0)).toBe(true);
+      expect(at('reachable(input.unit, cell, 0 - 1, "any", true)', ctx, 0, 0)).toBe(false);
+    });
+
+    it("throws expression-not-a-number for a non-number budget", () => {
+      const fn = compileExpression('reachable(input.unit, cell, "far", "any", true)');
+      expect(() => fn(withCell(board(open), 0, 1))).toThrow(
+        expect.objectContaining({ code: "expression-not-a-number" }),
+      );
+    });
+
+    describe("pass evaluation count", () => {
+      // The probe property counts reads and is always true, so it can stand in for `pass`.
+      const probed = () => {
+        const state = { reads: 0 };
+        const ctx = board(open);
+        ctx.gameProperties = {
+          ...ctx.gameProperties,
+          get probe() {
+            state.reads++;
+            return true;
+          },
+        };
+        return { ctx, state };
+      };
+
+      it("never evaluates pass for a cell beyond the step limit", () => {
+        const { ctx, state } = probed();
+        expect(at('reachable(input.unit, cell, 2, "orthogonal", game.property.probe)', ctx, 4, 4)).toBe(false);
+        expect(state.reads).toBe(0);
+      });
+
+      it("evaluates pass only for the cells it passes through, not those it merely reaches at the limit", () => {
+        const { ctx, state } = probed();
+        expect(at('reachable(input.unit, cell, 2, "orthogonal", game.property.probe)', ctx, 0, 2)).toBe(true);
+        expect(state.reads).toBe(2); // (0,1) and (1,0), the only cells at depth 1
+      });
+    });
+  });
+
+  describe("pathLength", () => {
+    it("returns the shortest step count", () => {
+      const ctx = board(open);
+      expect(at('pathLength(input.unit, cell, "orthogonal", cell.empty)', ctx, 2, 3)).toBe(5);
+      expect(at('pathLength(input.unit, cell, "any", cell.empty)', ctx, 2, 3)).toBe(3);
+      expect(at('pathLength(input.unit, input.unit, "any", true)', ctx, 0, 0)).toBe(0);
+    });
+
+    it("goes around blockers and counts the detour", () => {
+      const ctx = board(["UE...", ".E...", "....."]);
+      expect(at('pathLength(input.unit, cell, "orthogonal", cell.empty)', ctx, 0, 2)).toBe(6);
+      expect(at('pathLength(input.unit, cell, "any", cell.empty)', ctx, 0, 2)).toBe(4);
+    });
+
+    it("returns Infinity, not a number below any budget, when the cell cannot be reached", () => {
+      const ctx = board(["UE...", ".E...", ".E..."]);
+      expect(at('pathLength(input.unit, cell, "any", cell.empty)', ctx, 0, 3)).toBe(Infinity);
+      expect(at('pathLength(input.unit, cell, "any", cell.empty) <= 50', ctx, 0, 3)).toBe(false);
+    });
+
+    it("equals reachable at every budget", () => {
+      const ctx = board(["UE...", ".E...", "....."]);
+      for (let budget = 0; budget <= 8; budget++) {
+        const viaLength = `pathLength(input.unit, cell, "orthogonal", cell.empty) <= ${budget}`;
+        const viaReachable = `reachable(input.unit, cell, ${budget}, "orthogonal", cell.empty)`;
+        expect(at(viaReachable, ctx, 0, 4)).toBe(at(viaLength, ctx, 0, 4));
+      }
+    });
+
+    it("expresses a minimum and a maximum with two bounded reachable calls", () => {
+      const range =
+        'cell.empty and reachable(input.unit, cell, 4, "orthogonal", cell.empty) and not reachable(input.unit, cell, 1, "orthogonal", cell.empty)';
+      const ctx = board(open);
+      expect(at(range, ctx, 0, 1)).toBe(false); // 1 step: too close
+      expect(at(range, ctx, 0, 2)).toBe(true); // 2 steps
+      expect(at(range, ctx, 2, 2)).toBe(true); // 4 steps
+      expect(at(range, ctx, 2, 3)).toBe(false); // 5 steps: too far
+    });
+  });
+
+  describe("zone of control", () => {
+    // Cells next to an enemy are reached but cannot be passed through.
+    const zone = (steps: number) =>
+      `reachable(input.unit, cell, ${steps}, "orthogonal", not any(game.inventory.board, piece.property.owner != actor.id and distance(piece, cell, "any") == 1))`;
+    const ctx = board(["U....", "...E."]);
+
+    it("reaches a cell beside an enemy but not the cells beyond it", () => {
+      expect(at(zone(2), ctx, 0, 2)).toBe(true);
+      expect(at(zone(8), ctx, 0, 3)).toBe(false);
+      expect(at(zone(8), ctx, 0, 4)).toBe(false);
+    });
+
+    it("is not blocked away from the enemy", () => {
+      expect(at(zone(8), ctx, 1, 1)).toBe(true);
+    });
+  });
+
+  describe("compile-time checks", () => {
+    it.each([
+      ['distance(input.unit, cell)', "distance() expects exactly 3 arguments, got 2"],
+      ['reachable(input.unit, cell, 2, "any")', "reachable() expects exactly 5 arguments, got 4"],
+      ['pathLength(input.unit, cell, "any")', "pathLength() expects exactly 4 arguments, got 3"],
+    ])("rejects the wrong argument count in %s", (expr, message) => {
+      expect(() => compileExpression(expr)).toThrow(message);
+    });
+
+    it.each([
+      ['distance(game.property.x, cell, "any")', "argument 'from' must be a position"],
+      ['distance(input.unit, 3, "any")', "argument 'to' must be a position"],
+      ['distance(input.unit.property.speed, cell, "any")', "argument 'from' must be a position"],
+      ['distance(input.unit, cell, "diagonal")', "mode must be the literal"],
+      ['distance(input.unit, cell, actor.property.mode)', "mode must be the literal"],
+    ])("rejects %s", (expr, message) => {
+      expect(() => compileExpression(expr)).toThrow(message);
+    });
+
+    it("rejects an unguarded cell.piece read in pass, even under a guard outside it", () => {
+      const unguarded = 'reachable(input.unit, cell, 2, "any", cell.piece.property.owner == actor.id)';
+      expect(() => compileExpression(unguarded)).toThrow("'cell.piece' is read where the cell may be empty");
+      expect(() => compileExpression(`not cell.empty and ${unguarded}`)).toThrow(
+        "'cell.piece' is read where the cell may be empty",
+      );
+      expect(() =>
+        compileExpression('reachable(input.unit, cell, 2, "any", cell.empty or cell.piece.property.owner == actor.id)'),
+      ).not.toThrow();
+    });
+
+    it("lets pass read cell where the context has no cell root, but not the arguments", () => {
+      const roots = ["game", "actor", "input"] as const;
+      expect(() =>
+        compileExpression('reachable(input.unit, input.dest, 2, "any", cell.empty)', roots),
+      ).not.toThrow();
+      expect(() => compileExpression('reachable(input.unit, cell, 2, "any", true)', roots)).toThrow(
+        "'cell' is not available in this context",
+      );
+      expect(() => compileExpression('reachable(input.unit, input.dest, 2, "any", true) and cell.empty', roots)).toThrow(
+        "'cell' is not available in this context",
+      );
+    });
+
+    it("lists input position arguments for the assembler", () => {
+      expect(spatialPositionInputs('cell.empty and reachable(input.unit, input.dest, 2, "any", true)')).toEqual([
+        "unit",
+        "dest",
+      ]);
+      expect(spatialPositionInputs('distance(param.a, cell, "any") < input.n')).toEqual(["a"]);
+      expect(spatialPositionInputs("input.unit.row == 1")).toEqual([]);
+    });
+
+    it("finds input references in every spatial argument, including pass", () => {
+      expect(
+        referencedInputs('reachable(input.unit, cell, input.speed, "any", cell.row != input.blocked.row)').sort(),
+      ).toEqual(["blocked", "speed", "unit"]);
+    });
   });
 });
 

@@ -87,3 +87,19 @@ you still need in `brief.md` under Decisions.
 There is no workaround when one player's action must change every other player's own inventories
 at once (for example, "each other player draws a card from their own deck"). Record it under
 `## Gaps` in `brief.md` and simplify the rule.
+
+## Distances and paths do not cross grids
+
+`distance`, `reachable` and `pathLength` need both positions on the same grid. Two players' grids of
+the same inventory, or a player's grid and a game-scoped board, are different grids with no shared
+coordinates, so a call that mixes them throws `expression-ref-missing`. A position answer
+(`inventory-position` input) from a player-scoped grid cannot be an argument of these functions at
+all: `compile` rejects it as unsupported, because the answer does not say whose grid it is.
+
+Still supported: every rule within one grid, placing a piece into a grid cell from any inventory,
+and moving a piece from one grid to another (including to another player's grid).
+
+**Do:** if a rule needs a distance or path between two grids, for example "range to a unit on the
+opponent's board", do not approximate it (no copying coordinates into properties, no treating two
+boards as one). Leave the rule out and record it under `## Gaps` in `brief.md`: the rule, the grids
+involved and what you left out.

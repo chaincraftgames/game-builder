@@ -7,8 +7,9 @@
 
 import { getGameState, getPlayerState } from "@chaincraft/runtime";
 import type { GameSession, GameStateBase, PlayerStateBase } from "@chaincraft/runtime";
-import type { EvalContext } from "#compiler/expressions/types.js";
-import { compilePredicate } from "#compiler/expressions/index.js";
+import type { EvalContext, InventoryLike } from "#compiler/expressions/types.js";
+import { compilePredicate, parseExpression } from "#compiler/expressions/index.js";
+import { checkCellPieceGuards } from "#compiler/expressions/cell-guards.js";
 import type { ExprRoot } from "#compiler/expressions/index.js";
 
 /** Converts a GameSession into an EvalContext. */
@@ -96,16 +97,30 @@ export function compileInputValidation(
     predicate(sessionToEvalContext(session, actorId, inputs));
 }
 
-/** Compile a selection filter into a `validate` whose candidate (piece.* / player.*) is inputs[inputId]. */
+/** The grid an `inventory-position` input selects a cell from. */
+export interface GridRef {
+  inventory: string;
+  fromPlayer?: "actor" | { param: string };
+}
+
+/**
+ * Compile a selection filter into a `validate` whose candidate is inputs[inputId]
+ * (piece.* / player.* / cell.*). `grid` is required for `inventory-position`.
+ */
 export function compileSelectionFilter(
-  kind: "gamepiece-select" | "player-select",
+  kind: "gamepiece-select" | "player-select" | "inventory-position",
   inputId: string,
   expr: string,
+  grid?: GridRef,
 ): (
   session: GameSession,
   actorId: string,
   inputs: Readonly<Record<string, unknown>>,
 ) => boolean {
+  if (kind === "inventory-position") {
+    if (!grid) throw new Error("compileSelectionFilter: inventory-position needs a grid");
+    return compileCellFilter(inputId, expr, grid);
+  }
   const predicate = compilePredicate(
     expr,
     kind === "gamepiece-select"
@@ -120,6 +135,35 @@ export function compileSelectionFilter(
           ...sessionToEvalContext(session, actorId, inputs),
           boundPlayerId: candidate,
         });
+  };
+}
+
+function compileCellFilter(
+  inputId: string,
+  expr: string,
+  grid: GridRef,
+): (
+  session: GameSession,
+  actorId: string,
+  inputs: Readonly<Record<string, unknown>>,
+) => boolean {
+  const predicate = compilePredicate(expr, ["game", "actor", "input", "cell"]);
+  checkCellPieceGuards(expr, parseExpression(expr));
+  return (session, actorId, inputs) => {
+    const ctx = sessionToEvalContext(session, actorId, inputs);
+    let inventory: InventoryLike | undefined;
+    if ((session.config.inventories[grid.inventory]?.scope ?? "game") === "player") {
+      const owner = grid.fromPlayer && grid.fromPlayer !== "actor" ? inputs[grid.fromPlayer.param] : actorId;
+      inventory = typeof owner === "string" ? ctx.players[owner]?.inventories[grid.inventory] : undefined;
+    } else {
+      inventory = ctx.gameInventories[grid.inventory];
+    }
+
+    // A rejected answer can name a cell the grid lacks; that is simply not allowed.
+    const key = inputs[inputId];
+    if (typeof key !== "string" || !inventory?.cells || !(key in inventory.cells)) return false;
+    const [row, col] = key.split(":").map(Number);
+    return predicate({ ...ctx, boundCell: { row, col, pieceId: inventory.cells[key] ?? null, inventory } });
   };
 }
 

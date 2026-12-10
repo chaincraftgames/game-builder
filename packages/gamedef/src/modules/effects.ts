@@ -314,7 +314,7 @@ export const GamepieceSelectorSchema = z
  * { inventory: playerHand }                                        # unordered — no position needed
  * { inventory: discardPile, at: { kind: stack-top } }             # top of the discard stack
  * { inventory: marketRow, at: { kind: line-index, index: 2 } }   # slot 2 in a line inventory
- * { inventory: battleGrid, at: { kind: grid-cell, row: 1, col: "e" } } # grid cell
+ * { inventory: battleGrid, at: { kind: grid-cell, row: 1, col: 4 } }  # grid cell (0-based)
  * { inventory: board, at: { kind: graph-node, nodeId: "C3" } }    # graph node
  * { inventory: battleGrid, at: { param: targetCell } }          # position from action input
  * { player: { param: targetPlayer }, inventory: playerHand }    # opponent's inventory

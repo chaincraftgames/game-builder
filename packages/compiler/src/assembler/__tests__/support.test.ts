@@ -86,6 +86,7 @@ const FIXTURES: Fixture[] = [
   { name: 'piece actionSlots', path: 'gamepieceTypes.types[0].actionSlots', patch: ({ pieceType }) => { pieceType.actionSlots = [{ id: 'play' }]; } },
   { name: 'piece mechanics', path: 'gamepieceTypes.types[0].mechanics', patch: ({ pieceType }) => { pieceType.mechanics = [{ kind: 'chaincraft:charges' }]; } },
   { name: 'piece reactiveSlots', path: 'gamepieceTypes.types[0].reactiveSlots', patch: ({ pieceType }) => { pieceType.reactiveSlots = [{ id: 'r' }]; } },
+  { name: 'grid-row placement', path: 'effects.effects[0].to.at', patch: ({ spec }) => { (spec.effects!.effects[0] as unknown as Obj).to.at = { kind: 'grid-row', row: 0, colStart: 0, colEnd: 2 }; } },
 ];
 
 /** Loads High Card with the fixture's patch applied. */

@@ -122,7 +122,7 @@ Raised 2026-10-04, not scheduled. Examples: "steal a card, victim chooses which"
 
 ### 8. Nested grammars
 
-Moved from duelyst-gaps-plan 1c-F, 2026-12-03; not scheduled. The schema allows any grammar as a sequence step, choice option, or repeat body. The compiler (`flow.ts` `assembleGrammar`; `support.ts` `isActionNode`/`GRAMMAR_HINT`/`isSupportedRepeatBody`) and runtime (`SequenceGrammar`/`ChoiceGrammar` hold action ids; flat cursor) do not. Regression tests: compiler e2e "turn start/end steps idiom" checks 2 (choice in sequence) and 3 (repeat in sequence), kept red.
+Moved from duelyst-gaps-plan 1c-F, 2026-12-03; not scheduled. The schema allows any grammar as a sequence step, choice option, or repeat body. The compiler (`flow.ts` `assembleGrammar`; `support.ts` `isActionNode`/`GRAMMAR_HINT`/`isSupportedRepeatBody`) and runtime (`SequenceGrammar`/`ChoiceGrammar` hold action ids; flat cursor) do not. Tests to write when it is built: nested sequence steps, choice options and repeat bodies; outermost-wins pass; the rejected ambiguous-pass case; auto-pass emits `action:pass`.
 
 Design (proposed; Eric agreed on pass + auto-pass):
 
@@ -150,6 +150,7 @@ Moved from duelyst-gaps-plan 1d + G0, 2026-12-04; not scheduled. 1d ships: squar
 - Position options for line/stack/graph inventories.
 - Piece-scoped grids (board gamepiece with its own grid): only when a game needs several boards per scope. Needs piece-scoped `getInventory` (`factory.ts` reads game/player only), a piece selector on `inventory-position`, and position lookup through pieces.
 - Positions through containment (tile-built boards: a piece in a tile's inventory is at the tile's cell).
+- Distance / path between two different grids (`distance`, `reachable`, `pathLength` throw `expression-ref-missing`) and position answers from player-scoped grids as spatial arguments (rejected at compile). Not scheduled: flag in `brief.md` when a game needs it, do not work around; the fix is per-input grid metadata on `EvalContext` plus a decision on what a cross-grid distance means. Moving a piece between grids already works (runtime test in `grid-positions.test.ts`).
 - `grid-row` catalog placement (schema-only; runtime never implemented; G1 reports it unsupported).
 - `piece.owner` expression path (ownership on a shared board is a custom property today).
 - Acceptance test: rewrite `gamedef/examples/chess.yaml` with the spatial functions.

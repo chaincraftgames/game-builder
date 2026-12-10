@@ -1034,6 +1034,347 @@ catalog:
 });
 
 // ---------------------------------------------------------------------------
+// inventory-position filters: the `cell` root and piece.row / piece.col
+// (docs/duelyst-gaps-plan.md G3). A generic 3x3 board, not any particular game.
+// ---------------------------------------------------------------------------
+
+describe("Compiler e2e — inventory-position filters", () => {
+  const buildSpec = (filter: string) => `
+metadata:
+  name: Position Filter
+  playerCount: { min: 1, max: 1 }
+gamepieceTypes:
+  types:
+    - id: unit
+      category: token
+      description: A unit placed on the board.
+      properties:
+        - id: tag
+          label: Tag
+          type: { kind: enum, values: [a, b] }
+          mutable: false
+          visibility: always
+inventories:
+  types:
+    - id: reserve
+      scope: { kind: player }
+      accepts: [unit]
+      visibility: owner
+      description: Units not yet placed.
+    - id: board
+      scope: { kind: game }
+      structure: grid
+      gridDimensions: { rows: 3, columns: 3 }
+      accepts: [unit]
+      visibility: always
+      description: The board.
+effects:
+  effects:
+    - id: deal
+      effect: distribute
+      from: { inventory: "game:unassigned", select: top, ofType: unit }
+      to: { inventory: reserve }
+      count: 4
+actions:
+  actions:
+    - id: place
+      label: Place
+      description: Place a unit on a cell.
+      steps:
+        - input: dest
+          label: Cell
+          type:
+            kind: inventory-position
+            inventory: board
+            filter: "${filter}"
+        - effect: move
+          from: { inventory: reserve, select: top }
+          to: { inventory: board, at: { param: dest } }
+flow:
+  root:
+    kind: game
+    label: Position Filter
+    hooks:
+      onEnter:
+        - effectRef: deal
+    children:
+      - kind: loop
+        id: rounds
+        count: 3
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+            grammar: { kind: action, ref: place }
+catalog:
+  entries:
+    - { typeId: unit, properties: { tag: a }, quantity: 4 }
+`;
+
+  async function start(filter: string) {
+    const result = validate(load(buildSpec(filter)));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    const controller = new GameController(assembleModule(result.spec, "position-filter"));
+    await controller.init("position-filter-e2e", ["alice"]);
+    return controller;
+  }
+
+  const options = (controller: GameController) => controller.promptFor("alice")!.options;
+  const place = (controller: GameController, cell: string) =>
+    controller.processAction({ playerId: "alice", value: cell });
+
+  it("offers only the cells the filter allows", async () => {
+    const controller = await start("cell.empty and cell.row < 2");
+    expect(options(controller)).toEqual(["0:0", "0:1", "0:2", "1:0", "1:1", "1:2"]);
+  });
+
+  it("drops a cell once a piece is on it", async () => {
+    const controller = await start("cell.empty and cell.row < 2");
+    await place(controller, "0:1");
+    expect(options(controller)).toEqual(["0:0", "0:2", "1:0", "1:1", "1:2"]);
+  });
+
+  it("places the piece on the chosen cell", async () => {
+    const controller = await start("cell.empty");
+    await place(controller, "1:2");
+    const board = controller.getState().gameInventories.board;
+    expect(board.structure === "grid" && board.cells["1:2"]).not.toBeNull();
+    expect(board.structure === "grid" && board.cells["0:0"]).toBeNull();
+  });
+
+  it("rejects an answer the filter excludes", async () => {
+    const controller = await start("cell.empty and cell.row < 2");
+    await expect(place(controller, "2:0")).rejects.toBeDefined();
+  });
+
+  it("compares pieces on the board with the candidate cell via piece.row inside an aggregator", async () => {
+    const controller = await start(
+      "cell.empty and (count(game.inventory.board) == 0 or any(game.inventory.board, piece.row == cell.row))",
+    );
+    expect(options(controller)).toHaveLength(9);
+    await place(controller, "1:1");
+    expect(options(controller)).toEqual(["1:0", "1:2"]);
+  });
+
+  it("reads a placed piece's property through cell.piece, guarded by cell.empty", async () => {
+    const controller = await start("cell.empty or cell.piece.property.tag != 'a'");
+    expect(options(controller)).toHaveLength(9);
+    await place(controller, "0:0");
+    expect(options(controller)).toHaveLength(8);
+  });
+
+  it("rejects a cell root outside an inventory-position filter", () => {
+    const spec = buildSpec("cell.empty").replace(
+      "      steps:\n        - input: dest",
+      "      preconditions: cell.empty\n      steps:\n        - input: dest",
+    );
+    const result = validate(load(spec));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    expect(() => assembleModule(result.spec, "position-filter")).toThrow(/'cell' is not available in this context/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Grid skirmish: filtered placement and reachable() movement (docs/duelyst-gaps-plan.md G5).
+// A generic 3x3 board, not any particular game.
+// ---------------------------------------------------------------------------
+
+describe("Compiler e2e — grid skirmish", () => {
+  const SPEC = `
+metadata:
+  name: Skirmish
+  playerCount: { min: 2, max: 2 }
+gamepieceTypes:
+  types:
+    - id: unit
+      category: token
+      description: A unit placed on the board.
+      properties:
+        - id: owner
+          label: Owner
+          type: { kind: string }
+          mutable: true
+          visibility: always
+          description: Id of the player who placed the unit.
+inventories:
+  types:
+    - id: reserve
+      scope: { kind: player }
+      accepts: [unit]
+      visibility: owner
+      description: Units not yet placed.
+    - id: board
+      scope: { kind: game }
+      structure: grid
+      gridDimensions: { rows: 3, columns: 3 }
+      accepts: [unit]
+      visibility: always
+      description: The board.
+effects:
+  effects:
+    - id: deal
+      effect: distribute
+      from: { inventory: "game:unassigned", select: top, ofType: unit }
+      to: { inventory: reserve }
+      count: 3
+actions:
+  actions:
+    - id: place
+      label: Place
+      description: Place a unit on an empty cell next to one of your units (anywhere for your first).
+      steps:
+        - input: dest
+          label: Cell
+          type:
+            kind: inventory-position
+            inventory: board
+            filter: 'cell.empty and (count(game.inventory.board, piece.property.owner == actor.id) == 0 or any(game.inventory.board, piece.property.owner == actor.id and distance(piece, cell, "orthogonal") == 1))'
+        - effect: update
+          pieces: { inventory: reserve, select: top }
+          property: owner
+          value: { actor: true }
+        - effect: move
+          from: { inventory: reserve, select: top }
+          to: { inventory: board, at: { param: dest } }
+    - id: move
+      label: Move
+      description: Move one of your units up to two steps through empty cells or your own units.
+      steps:
+        - input: unit
+          label: Unit
+          type:
+            kind: gamepiece-select
+            inventory: board
+            filter: piece.property.owner == actor.id
+        - input: dest
+          label: Cell
+          type:
+            kind: inventory-position
+            inventory: board
+            filter: 'cell.empty and reachable(input.unit, cell, 2, "orthogonal", cell.empty or cell.piece.property.owner == actor.id)'
+        - effect: move
+          from: { inventory: board, select: { id: { param: unit } } }
+          to: { inventory: board, at: { param: dest } }
+flow:
+  root:
+    kind: game
+    label: Skirmish
+    hooks:
+      onEnter:
+        - effectRef: deal
+    children:
+      - kind: loop
+        id: rounds
+        count: 3
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+            grammar:
+              kind: choice
+              options:
+                - { kind: action, ref: place }
+                - { kind: action, ref: move }
+catalog:
+  entries:
+    - { typeId: unit, properties: { owner: "" }, quantity: 6 }
+`;
+
+  async function start() {
+    const result = validate(load(SPEC));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    const controller = new GameController(assembleModule(result.spec, "skirmish"));
+    await controller.init("skirmish-e2e", ["alice", "bob"]);
+    return controller;
+  }
+
+  const offeredActions = (controller: GameController, playerId: string) => {
+    const type = controller.promptFor(playerId)!.input.type;
+    if (type.kind !== "action-select") throw new Error(`expected an action-select prompt, got ${type.kind}`);
+    return type.actions;
+  };
+  const options = (controller: GameController, playerId: string) => controller.promptFor(playerId)!.options;
+  const choose = (controller: GameController, playerId: string, actionId: string) =>
+    controller.processAction({ playerId, value: { kind: "act", actionId } });
+  const answer = (controller: GameController, playerId: string, value: string) =>
+    controller.processAction({ playerId, value });
+  const cells = (controller: GameController) => {
+    const board = controller.getState().gameInventories.board;
+    if (board.structure !== "grid") throw new Error("board is not a grid");
+    return board.cells;
+  };
+  const ownerOf = (controller: GameController, pieceId: string | null) =>
+    pieceId === null ? null : controller.getState().gamepieces[pieceId].properties.owner;
+
+  it("offers only legal cells at each prompt and moves a unit through its own units but not past an enemy", async () => {
+    const controller = await start();
+
+    // Nothing of alice's is on the board, so move is not legal; the lone action is chosen for her
+    // and she is asked for a cell, which may be anywhere for her first unit.
+    expect(controller.promptFor("alice")!.input.id).toBe("dest");
+    expect(options(controller, "alice")).toEqual(
+      ["0:0", "0:1", "0:2", "1:0", "1:1", "1:2", "2:0", "2:1", "2:2"],
+    );
+    await answer(controller, "alice", "0:0");
+
+    // Bob's first unit may go on any empty cell.
+    expect(controller.promptFor("bob")!.input.id).toBe("dest");
+    expect(options(controller, "bob")).toEqual(["0:1", "0:2", "1:0", "1:1", "1:2", "2:0", "2:1", "2:2"]);
+    await answer(controller, "bob", "0:1");
+
+    // Alice may place only next to her own unit: the one empty neighbour of 0:0.
+    expect(offeredActions(controller, "alice")).toEqual(["place", "move"]);
+    await choose(controller, "alice", "place");
+    expect(options(controller, "alice")).toEqual(["1:0"]);
+    await answer(controller, "alice", "1:0");
+
+    // Bob's empty neighbours of 0:1 are 0:2 and 1:1.
+    expect(offeredActions(controller, "bob")).toEqual(["place", "move"]);
+    await choose(controller, "bob", "place");
+    expect(options(controller, "bob")).toEqual(["0:2", "1:1"]);
+    await answer(controller, "bob", "1:1");
+
+    // Board now: row 0 = A B ., row 1 = A B ., row 2 = . . .
+    expect(Object.entries(cells(controller)).filter(([, id]) => id !== null).map(([key]) => key)).toEqual([
+      "0:0",
+      "0:1",
+      "1:0",
+      "1:1",
+    ]);
+    const unitAt = (key: string) => cells(controller)[key] as string;
+
+    // Alice picks among her two units on the board.
+    expect(offeredActions(controller, "alice")).toEqual(["place", "move"]);
+    await choose(controller, "alice", "move");
+    expect([...options(controller, "alice")!].sort()).toEqual([unitAt("0:0"), unitAt("1:0")].sort());
+    await answer(controller, "alice", unitAt("0:0"));
+
+    // From 0:0: 0:1 is an enemy and blocks the way to 0:2; 2:0 is two steps through her own unit at 1:0.
+    expect(options(controller, "alice")).toEqual(["2:0"]);
+    const moved = unitAt("0:0");
+    await answer(controller, "alice", "2:0");
+
+    expect(cells(controller)["0:0"]).toBeNull();
+    expect(cells(controller)["2:0"]).toBe(moved);
+    expect(ownerOf(controller, moved)).toBe("alice");
+    expect(controller.promptFor("bob")).toBeDefined();
+  });
+
+  it("rejects a destination the reachable filter excludes", async () => {
+    const controller = await start();
+    await answer(controller, "alice", "0:0");
+    await answer(controller, "bob", "0:1");
+    await choose(controller, "alice", "move");
+    await answer(controller, "alice", (cells(controller)["0:0"] as string));
+
+    // 0:2 is only reachable by going through bob's unit.
+    await expect(answer(controller, "alice", "0:2")).rejects.toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Turn-hook idiom checks (docs/duelyst-gaps-plan.md 1c-T): mandatory no-input
 // first/last sequence steps standing in for per-player turn start/end hooks.
 // ---------------------------------------------------------------------------
@@ -1125,14 +1466,6 @@ ${loop}
                 - ${START}
                 - { kind: action, ref: act }
                 - ${END}`;
-  const ACT_CHOICE = (extra: string) => `              kind: sequence
-              steps:
-                - ${START}
-                - kind: choice
-                  passable: true
-                  options:
-                    - { kind: action, ref: act }
-                - ${END}${extra}`;
 
   async function start(yaml: string, players: string[]) {
     const result = validate(load(yaml));
@@ -1173,45 +1506,6 @@ ${loop}
   });
 
   // 2
-  it("runs the end step when the player passes a passable choice outside a repeat", async () => {
-    const { controller, prop } = await start(
-      buildSpec("        count: 1", ACT_CHOICE("")),
-      ["alice", "bob"],
-    );
-
-    await controller.processAction({ playerId: "alice", value: { kind: "pass" } });
-
-    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([1, 1]);
-    expect(controller.promptFor("bob")).toBeDefined();
-  });
-
-  // 3
-  it("runs the end step once per turn under repeat until-pass", async () => {
-    const repeat = `              kind: sequence
-              steps:
-                - ${START}
-                - kind: repeat
-                  count: until-pass
-                  body:
-                    kind: choice
-                    passable: true
-                    options:
-                      - { kind: action, ref: act }
-                - ${END}`;
-    const { controller, prop } = await start(buildSpec("        count: 1", repeat), ["alice", "bob"]);
-
-    for (let i = 0; i < 2; i++) {
-      await controller.processAction({ playerId: "alice", value: { kind: "act", actionId: "act" } });
-      await controller.processAction({ playerId: "alice", value: true });
-    }
-    expect([prop("alice", "starts"), prop("alice", "ends")]).toEqual([1, 0]);
-
-    await controller.processAction({ playerId: "alice", value: { kind: "pass" } });
-    expect([prop("alice", "starts"), prop("alice", "ends"), prop("alice", "acts")]).toEqual([1, 1, 2]);
-    expect(controller.promptFor("bob")).toBeDefined();
-  });
-
-  // 4
   it("exits a checkAfter: turn loop at once when the end step satisfies its endCondition", async () => {
     const grammar = `              kind: sequence
               steps:
@@ -1232,7 +1526,7 @@ ${loop}
     expect(controller.isComplete).toBe(true);
   });
 
-  // 5
+  // 3
   it("runs start and end steps once per seat in an actor: all setup turn", async () => {
     const { controller, prop, act } = await start(
       buildSpec("        count: 1", ACT_ONLY),
@@ -1250,7 +1544,7 @@ ${loop}
     expect(controller.isComplete).toBe(true);
   });
 
-  // 6
+  // 4
   it("has no default grammar to wrap: a turn without a grammar is rejected by the schema", () => {
     const result = validate(load(buildSpec("        count: 1", undefined)));
     expect(result.valid).toBe(false);

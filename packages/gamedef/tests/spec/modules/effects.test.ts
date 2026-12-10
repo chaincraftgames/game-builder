@@ -333,12 +333,38 @@ describe("EffectsModuleSchema — select by id", () => {
           id: "placeWhiteKing",
           effect: "move",
           from: { inventory: "game:unassigned", select: { id: "whiteKing" } },
-          to: { inventory: "board", at: { kind: "grid-cell", row: 1, col: "e" } },
+          to: { inventory: "board", at: { kind: "grid-cell", row: 1, col: 4 } },
         },
       ],
     });
     expect(result.effects[0].effect).toBe("move");
     expect((result.effects[0] as any).from.select).toEqual({ id: "whiteKing" });
+  });
+
+  it("rejects a lettered grid-cell (cells are 0-based numbers)", () => {
+    fail({
+      effects: [
+        {
+          id: "placeWhiteKing",
+          effect: "move",
+          from: { inventory: "game:unassigned", select: { id: "whiteKing" } },
+          to: { inventory: "board", at: { kind: "grid-cell", row: 1, col: "e" } },
+        },
+      ],
+    });
+  });
+
+  it("rejects a negative or fractional grid-cell coordinate", () => {
+    for (const at of [
+      { kind: "grid-cell", row: -1, col: 0 },
+      { kind: "grid-cell", row: 0, col: 1.5 },
+    ]) {
+      fail({
+        effects: [
+          { id: "place", effect: "move", from: { inventory: "hand", select: "top" }, to: { inventory: "board", at } },
+        ],
+      });
+    }
   });
 
   it("parses flip with select: { id }", () => {

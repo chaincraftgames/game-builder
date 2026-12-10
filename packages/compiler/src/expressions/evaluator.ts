@@ -20,17 +20,21 @@
 // `piece` is bound by aggregators over an inventory (or by piece filters).
 //   piece.property.X      → ctx.gamepieces[ctx.boundPieceId ?? ctx.targetPieceId].properties[X]
 //   piece.faceValue / piece.faceUp → the same piece's built-in face fields
+//   piece.row / .col, target.row / .col, source.row / .col → the piece's 0-based grid cell
+//   input.X.row / .col    → cell of the piece chosen by input X, or of an inventory-position answer
+//   cell.row / .col / .empty / .piece.id / .piece.property.X → ctx.boundCell (inventory-position filters)
 // ---------------------------------------------------------------------------
 
 import type {
   Expr,
   EvalContext,
-  InventoryLike,
   ArithOp,
   CompareOp,
 } from "#compiler/expressions/types.js";
 import { ExpressionError } from "#compiler/expressions/types.js";
 import { compileCall } from "#compiler/expressions/evaluator-functions.js";
+import { parseCellKey, positionOfPiece } from "#compiler/expressions/positions.js";
+import type { CellPosition } from "#compiler/expressions/positions.js";
 
 export type ExprFn = (ctx: EvalContext) => unknown;
 export type PredicateFn = (ctx: EvalContext) => boolean;
@@ -73,8 +77,14 @@ function compile(node: Expr): InternalFn {
     case "not":
       return compileNot(node.operand);
     case "call":
-      return compileCall(node.fn, node.args, compile);
+      return compileCall(node.fn, node.args, compile, resolvePosition);
   }
+}
+
+/** The cell a position path (cell, piece, target, source, input.<id>) names, with its grid when known. */
+function resolvePosition(ctx: EvalContext, segments: string[]): CellPosition {
+  const [root, ...rest] = segments;
+  return resolveRoot(ctx, root, [...rest, "row"]).base as CellPosition;
 }
 
 // --- Leaf nodes -------------------------------------------------------------
@@ -127,6 +137,10 @@ function seatOf(ctx: EvalContext, playerId: string): number {
     throw new ExpressionError(`Player '${playerId}' not found in seat order`, 0, undefined, "expression-ref-missing");
   }
   return index + 1;
+}
+
+function isPositionPath(segment: string | undefined): segment is "row" | "col" {
+  return segment === "row" || segment === "col";
 }
 
 /** Maps a path root to its base object and the number of rest-segments already consumed. */
@@ -189,9 +203,10 @@ function resolveRoot(
     }
     case "input":
     case "param": {
-      if (rest.length > 1 && (rest[1] !== "property" || rest.length !== 3)) {
+      const isPosition = rest.length === 2 && isPositionPath(rest[1]);
+      if (rest.length > 1 && !isPosition && (rest[1] !== "property" || rest.length !== 3)) {
         throw new ExpressionError(
-          `Invalid path for "${root}"; expected "${root}.<id>" or "${root}.<id>.property.<prop>"`,
+          `Invalid path for "${root}"; expected "${root}.<id>", "${root}.<id>.property.<prop>" or "${root}.<id>.row" / ".col"`,
           0,
           undefined,
           "expression-path-invalid",
@@ -203,6 +218,23 @@ function resolveRoot(
           0,
           undefined,
           "expression-unbound-root",
+        );
+      }
+      if (isPosition) {
+        const answer = ctx.params[rest[0]];
+        // A piece id answers a gamepiece-select; "row:col" answers an inventory-position.
+        if (typeof answer === "string" && ctx.gamepieces[answer]) {
+          return { base: positionOfPiece(ctx, answer), skip: 1 };
+        }
+        if (typeof answer === "string" && /^\d+:\d+$/.test(answer)) {
+          // A cell string names no grid; callers that need one must take it from the input's definition.
+          return { base: parseCellKey(answer), skip: 1 };
+        }
+        throw new ExpressionError(
+          `"${root}.${rest[0]}" is neither a known piece id nor a "row:col" cell; it has no ${rest[1]}`,
+          0,
+          undefined,
+          "expression-ref-missing",
         );
       }
       if (rest.length === 3) {
@@ -236,9 +268,11 @@ function resolveRoot(
           undefined,
           "expression-source-invalid",
         );
+      if (isPositionPath(rest[0]))
+        return { base: positionOfPiece(ctx, ctx.sourcePieceId), skip: 0 };
       if (rest[0] !== "property")
         throw new ExpressionError(
-          `Unknown source sub-path '${rest[0]}'; expected 'property'`,
+          `Unknown source sub-path '${rest[0]}'; expected 'property', 'row' or 'col'`,
           0,
           undefined,
           "expression-path-invalid",
@@ -261,9 +295,11 @@ function resolveRoot(
           undefined,
           "expression-ref-missing",
         );
+      if (isPositionPath(rest[0]))
+        return { base: positionOfPiece(ctx, ctx.targetPieceId), skip: 0 };
       if (rest[0] !== "property")
         throw new ExpressionError(
-          `Unknown target sub-path '${rest[0]}'; expected 'property'`,
+          `Unknown target sub-path '${rest[0]}'; expected 'property', 'row' or 'col'`,
           0,
           undefined,
           "expression-path-invalid",
@@ -284,11 +320,46 @@ function resolveRoot(
         throw new ExpressionError(`Piece '${pieceId}' not found`, 0, undefined, "expression-ref-missing");
       if (rest[0] === "property") return { base: piece.properties, skip: 1 };
       if (rest[0] === "id") return { base: { id: pieceId }, skip: 0 };
+      if (isPositionPath(rest[0])) return { base: positionOfPiece(ctx, pieceId), skip: 0 };
       // The context holds the live piece, so expose only the documented fields.
       if (rest[0] === "typeId" || rest[0] === "faceUp" || rest[0] === "faceValue")
         return { base: piece, skip: 0 };
       throw new ExpressionError(
-        `Unknown piece sub-path '${rest[0]}'; expected 'id', 'property', 'typeId', 'faceUp' or 'faceValue'`,
+        `Unknown piece sub-path '${rest[0]}'; expected 'id', 'property', 'row', 'col', 'typeId', 'faceUp' or 'faceValue'`,
+        0,
+        undefined,
+        "expression-path-invalid",
+      );
+    }
+    case "cell": {
+      const cell = ctx.boundCell;
+      if (!cell)
+        throw new ExpressionError(
+          '"cell" requires a candidate cell in context (inventory-position filter)',
+          0,
+          undefined,
+          "expression-unbound-root",
+        );
+      if (isPositionPath(rest[0])) return { base: cell, skip: 0 };
+      if (rest[0] === "empty") return { base: { empty: cell.pieceId === null }, skip: 0 };
+      if (rest[0] === "piece") {
+        if (cell.pieceId === null)
+          throw new ExpressionError(
+            `Cell ${cell.row}:${cell.col} is empty, so 'cell.piece' has no value; guard with 'cell.empty or ...'`,
+            0,
+            undefined,
+            "expression-ref-missing",
+          );
+        if (rest[1] === "id") return { base: { id: cell.pieceId }, skip: 1 };
+        if (rest[1] === "property") {
+          const piece = ctx.gamepieces[cell.pieceId];
+          if (!piece)
+            throw new ExpressionError(`Piece '${cell.pieceId}' not found`, 0, undefined, "expression-ref-missing");
+          return { base: piece.properties, skip: 2 };
+        }
+      }
+      throw new ExpressionError(
+        `Unknown cell sub-path '${rest.join(".")}'; expected 'row', 'col', 'empty', 'piece.id' or 'piece.property.<id>'`,
         0,
         undefined,
         "expression-path-invalid",
@@ -306,7 +377,7 @@ function resolveRoot(
     }
     default:
       throw new ExpressionError(
-        `Unknown path root '${root}'; expected 'game', 'actor', 'player', 'input', 'source', 'target', 'piece', or 'trigger'`,
+        `Unknown path root '${root}'; expected 'game', 'actor', 'player', 'input', 'source', 'target', 'piece', 'cell', or 'trigger'`,
         0,
         undefined,
         "expression-unbound-root",

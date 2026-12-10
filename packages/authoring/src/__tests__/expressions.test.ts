@@ -16,6 +16,12 @@ describe("expressionDoc", () => {
     for (const name of EXPRESSION_FUNCTIONS) expect(page).toContain(`\`${name}(`);
   });
 
+  it("documents grid positions: piece.row/col, input.<id>.row/col and the cell root", () => {
+    for (const path of ["piece.row / piece.col", "input.<id>.row / input.<id>.col", "cell.row", "cell.piece.property.<id>"]) {
+      expect(page).toContain(path);
+    }
+  });
+
   it("lists the operators, lowest binding first", () => {
     const order = ["`or`", "`and`", "`not`", "`==`", "`+` `-`", "`*` `/`"].map((cell) => page.indexOf(`| ${cell}`));
     expect(order.every((index) => index >= 0)).toBe(true);

@@ -150,7 +150,7 @@ export const InventoryScopeSchema = z
  * none     # unordered collection — hand, pool, supply pile (default)
  * stack    # draw pile, tableau column — top/bottom/position N queries
  * line     # card market row, movement path — position N, left/right neighbors
- * grid     # chess board, tic-tac-toe — (row,col), row/column/diagonal queries
+ * grid     # chess board, tic-tac-toe — cells addressed by 0-based (row, col)
  * graph    # hex map, irregular board — arbitrary neighbor lists from catalog
  * ```
  */
@@ -165,8 +165,9 @@ export const InventoryStructureSchema = z
       "(draw pile, solitaire tableau column). " +
       "'line': 1D ordered sequence — position N and left/right neighbor queries valid " +
       "(card market row, movement path). " +
-      "'grid': 2D coordinate system — (row, col) placement, row/column/diagonal queries valid " +
-      "(chess board, tic-tac-toe). Requires gridDimensions. " +
+      "'grid': 2D coordinate system — cells addressed by 0-based (row, col) " +
+      "(chess board, tic-tac-toe). Requires gridDimensions. Players choose cells with an " +
+      "'inventory-position' input; use the spatial functions in 'chaincraft docs expressions' for distance and reach. " +
       "'graph': arbitrary peer adjacency — neighbor queries valid, lists defined in catalog " +
       "(hex maps, irregular boards). " +
       "Note: score tracks and replenishing rows are MECHANICS that reference line inventories, " +
@@ -182,15 +183,22 @@ export const InventoryStructureSchema = z
  * ```yaml
  * structure: grid
  * gridDimensions: { rows: 5, columns: 5 }
+ * gridShape: square   # optional; the default
  * ```
  */
-
 export const GridDimensionsSchema = z
   .strictObject({
     rows: z.number().int().min(1).describe("Number of rows in the grid."),
     columns: z.number().int().min(1).describe("Number of columns in the grid."),
   })
   .describe("Dimensions of a grid-structure inventory.");
+
+export const GridShapeSchema = z
+  .enum(["square"])
+  .describe(
+    "Cell geometry of a grid inventory. Set per inventory. 'square' (default): rectangular cells with " +
+      "orthogonal and diagonal neighbours. Hex shapes are planned.",
+  );
 
 // ---------------------------------------------------------------------------
 // Inventory placement — canonical position schema for all structure types
@@ -204,8 +212,8 @@ export const GridDimensionsSchema = z
  *   - `stack-bottom` → bottom of a stack
  *   - `line-index`   → single position on a line inventory (0-based)
  *   - `line-range`   → contiguous span on a line inventory — for batch catalog placement
- *   - `grid-cell`    → single cell on a grid inventory
- *   - `grid-row`     → fill one piece per column across a row — for batch catalog placement
+ *   - `grid-cell`    → single cell on a grid inventory (0-based row and col)
+ *   - `grid-row`     → fill one piece per column across a row — not supported by the compiler yet
  *   - `graph-node`   → named node on a graph inventory
  *
  * Used by both the catalog module (initial placement) and the effects module
@@ -225,13 +233,13 @@ export const GridDimensionsSchema = z
  * ```yaml
  * placement: { kind: line-range, start: 0, end: 7 }
  * ```
- * @example Single grid cell
+ * @example Single grid cell (0-based; row 0 is the top row, col 0 the left column)
  * ```yaml
- * at: { kind: grid-cell, row: 1, col: "e" }
+ * at: { kind: grid-cell, row: 1, col: 4 }
  * ```
  * @example Grid row for quantity-8 pawns
  * ```yaml
- * placement: { kind: grid-row, row: 2, colStart: "a", colEnd: "h" }
+ * placement: { kind: grid-row, row: 2, colStart: 0, colEnd: 7 }
  * ```
  * @example Graph node with adjacency declaration
  * ```yaml
@@ -260,27 +268,17 @@ export const InventoryPlacementSchema = z
     }),
     z.strictObject({
       kind: z.literal("grid-cell").describe("Single cell on a grid-structure inventory."),
-      row: z
-        .union([z.string(), z.number()])
-        .describe("Row label or 1-based index. String for lettered rows (e.g. 'a'), number for numeric."),
-      col: z
-        .union([z.string(), z.number()])
-        .describe("Column label or 1-based index. String for lettered columns (e.g. 'e'), number for numeric."),
+      row: z.number().int().min(0).describe("0-based row index; row 0 is the top row."),
+      col: z.number().int().min(0).describe("0-based column index; col 0 is the left column."),
     }),
     z.strictObject({
       kind: z.literal("grid-row").describe(
         "Fill one piece per column across a row range on a grid-structure inventory. " +
-          "For catalog use with quantity > 1.",
+          "Not supported by the compiler yet; place pieces with 'grid-cell'.",
       ),
-      row: z
-        .union([z.string(), z.number()])
-        .describe("Row to fill. String for lettered rows, number for numeric."),
-      colStart: z
-        .union([z.string(), z.number()])
-        .describe("First column (inclusive). The engine fills left-to-right / a-to-z."),
-      colEnd: z
-        .union([z.string(), z.number()])
-        .describe("Last column (inclusive)."),
+      row: z.number().int().min(0).describe("0-based row to fill."),
+      colStart: z.number().int().min(0).describe("First column (inclusive), 0-based. Fills left to right."),
+      colEnd: z.number().int().min(0).describe("Last column (inclusive), 0-based."),
     }),
     z.strictObject({
       kind: z.literal("graph-node").describe("Named node on a graph-structure inventory."),
@@ -470,6 +468,10 @@ export const InventoryTypeSchema = z
     ),
     gridDimensions: GridDimensionsSchema.optional().describe(
       "Required when structure is 'grid'. Defines the number of rows and columns.",
+    ),
+    gridShape: GridShapeSchema.optional().describe(
+      "Cell geometry of a grid inventory. Defaults to 'square', the only shape today; hex is planned. " +
+        "Set on the inventory, not on a board piece.",
     ),
     gridOrder: z
       .enum(["row-major", "col-major"])

@@ -31,6 +31,11 @@ import {
 } from "#compiler/expressions/evaluator.js";
 import type { EvalContext, Expr } from "#compiler/expressions/types.js";
 import { ExpressionError } from "#compiler/expressions/types.js";
+import {
+  isSpatialFunction,
+  passArgIndex,
+  POSITION_ARGS,
+} from "#compiler/expressions/spatial-signatures.js";
 
 /** A path root an expression may read. `param` is checked as its alias `input`. */
 export type ExprRoot =
@@ -41,7 +46,8 @@ export type ExprRoot =
   | "target"
   | "source"
   | "input"
-  | "trigger";
+  | "trigger"
+  | "cell";
 
 const AGGREGATORS = new Set(["count", "sum", "all", "any"]);
 
@@ -81,6 +87,12 @@ export function checkRoots(
         visit(node.operand, scope);
         return;
       case "call": {
+        if (isSpatialFunction(node.fn)) {
+          // `pass` is evaluated per cell with `cell` rebound, so it may read `cell` wherever it is called.
+          const passScope = new Set(scope).add("cell");
+          node.args.forEach((a, i) => visit(a, i === passArgIndex(node.fn) ? passScope : scope));
+          return;
+        }
         if (!AGGREGATORS.has(node.fn) || node.args.length === 0) {
           node.args.forEach((a) => visit(a, scope));
           return;
@@ -138,6 +150,47 @@ export function referencedInputPaths(input: string): string[][] {
   };
   visit(parseExpression(input));
   return paths;
+}
+
+/**
+ * Ids of the inputs an expression passes as `from` / `to` to a spatial function, as in
+ * `distance(input.dest, cell, "any")`. Positions of any other kind are not inputs.
+ */
+export function spatialPositionInputs(input: string): string[] {
+  const ids = new Set<string>();
+  const visit = (node: Expr): void => {
+    switch (node.kind) {
+      case "compare":
+      case "arithmetic":
+      case "logical":
+        visit(node.left);
+        visit(node.right);
+        return;
+      case "not":
+        visit(node.operand);
+        return;
+      case "call":
+        if (isSpatialFunction(node.fn)) {
+          for (const i of POSITION_ARGS) {
+            const arg = node.args[i];
+            if (
+              arg?.kind === "path" &&
+              (arg.segments[0] === "input" || arg.segments[0] === "param") &&
+              arg.segments.length === 2
+            ) {
+              ids.add(arg.segments[1]);
+            }
+          }
+        }
+        node.args.forEach(visit);
+        return;
+      case "path":
+      case "literal":
+        return;
+    }
+  };
+  visit(parseExpression(input));
+  return [...ids];
 }
 
 /**

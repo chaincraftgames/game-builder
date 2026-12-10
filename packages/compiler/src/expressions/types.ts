@@ -17,6 +17,11 @@
 //   source.property.X     → gamepieces[sourcePieceId].properties[X]
 //   target.property.X     → gamepieces[targetPieceId].properties[X]
 //   trigger.X             → trigger[X] (passive effects only)
+//   piece.row / piece.col → 0-based cell of the bound piece on a game- or player-scoped grid
+//                           (also target.row / source.row, and input.<id>.row for a chosen piece
+//                           or an inventory-position answer)
+//   cell.row / cell.col / cell.empty / cell.piece.id / cell.piece.property.X
+//                         → the candidate cell of an inventory-position filter
 //
 // Functions (a collection is `players` or an inventory path like actor.inventory.hand):
 //   count(collection[, filter])       → number of items passing the filter
@@ -114,6 +119,14 @@ export interface EvalContext {
   boundPlayerId?: string;
   /** Bound piece ID for per-piece iteration; resolves `piece.property.X` outside quantifiers. */
   boundPieceId?: string;
+  /** Candidate cell of an `inventory-position` filter; resolves `cell.*`. `pieceId` is null when the cell is empty. */
+  boundCell?: { row: number; col: number; pieceId: string | null; inventory: InventoryLike };
+  /**
+   * Cell of the piece an aggregator over a grid just bound, so `piece.row` needs no scan.
+   * Valid only while `pieceId` equals the piece being read: inner aggregators over other inventories
+   * rebind `boundPieceId` without clearing this.
+   */
+  boundPiecePosition?: { pieceId: string; row: number; col: number; inventory: InventoryLike };
 }
 
 // --- Error types -----------------------------------------------------------

@@ -190,8 +190,11 @@ export const ActionInputTypeSchema = z
       filter: ConditionExpressionSchema.optional().describe(
         "Infix expression to filter eligible pieces. " +
           "Evaluated per-piece. Available paths: 'piece.id', 'piece.property.<id>', 'piece.typeId', " +
+          "'piece.row' and 'piece.col' (the 0-based cell of the game- or player-scoped grid holding the piece; an error when it is not on a grid), " +
           "'input.<id>' (an EARLIER input of this action), 'input.<id>.property.<prop>' (a property of the piece " +
-          "chosen by an earlier gamepiece-select input). 'target.property.<id>' also names the candidate piece; " +
+          "chosen by an earlier gamepiece-select input), 'input.<id>.row' / 'input.<id>.col' (that piece's grid cell, " +
+          "or the cell of an earlier inventory-position input). " +
+          "'target.property.<id>' also names the candidate piece; " +
           "inside count()/sum()/all()/any(), 'piece' is the aggregated item and 'target' is still the candidate. " +
           "Example: 'piece.property.charges > 0', 'piece.property.cost <= input.budget', " +
           "'piece.id != input.attacker', or " +
@@ -238,10 +241,22 @@ export const ActionInputTypeSchema = z
           "Whose inventory instance to select a position from. " +
             "Only relevant for player-scoped inventories. Defaults to 'actor'.",
         ),
+      filter: ConditionExpressionSchema.optional().describe(
+        "Infix expression that narrows the offered cells. Evaluated per cell. " +
+          "Available paths: 'cell.row' and 'cell.col' (0-based numbers), 'cell.empty' (true when no piece is on the cell), " +
+          "'cell.piece.id' and 'cell.piece.property.<id>' (the piece on the cell), 'game.*', 'actor.*', " +
+          "and 'input.<id>' of an EARLIER input of this action ('input.<id>.row' / 'input.<id>.col' give the grid cell of an earlier " +
+          "gamepiece-select or inventory-position answer). Inside count()/any()/all()/sum() 'cell' stays bound and 'piece.row' / 'piece.col' " +
+          "give each piece's cell, e.g. 'cell.empty and any(game.inventory.board, piece.property.owner == actor.id and piece.row == cell.row)'. " +
+          "'cell.piece.*' on an empty cell is an error, so the compiler rejects a read that is not guarded: write 'cell.empty or ...' " +
+          "or 'not cell.empty and ...' ('and'/'or' short-circuit; also 'if(cell.empty, a, b)'). " +
+          "Example: 'cell.empty and cell.row < 2', or 'cell.empty or cell.piece.property.owner != actor.id'.",
+      ),
     }).describe(
-      "Player selects a position within an inventory (grid cell, line index, graph node). " +
-        "Runtime computes valid positions and sends them to UX. " +
-        "Resolves to an InventoryPlacement descriptor.",
+      "Player selects a cell of a grid inventory. Only game- or player-scoped grid inventories are supported. " +
+        "Runtime computes the legal cells and sends them to UX. " +
+        "Resolves to the cell as a \"row:col\" string with 0-based numbers (row 0 is the top row, col 0 the left column), e.g. \"2:3\". " +
+        "Use { param: <inputId> } as a move effect's `at` to place a piece there.",
     ),
   ])
   .describe(
