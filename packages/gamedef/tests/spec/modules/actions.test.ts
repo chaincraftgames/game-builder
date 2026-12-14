@@ -31,6 +31,10 @@ function ok(data: unknown) {
   return result.data;
 }
 
+const NO_EFFECT_HINT =
+  "An action needs at least one effect or effectRef step. To let a player end their turn or pass, " +
+  "no action is needed: use `passable: true` on a choice or `count: until-pass` on a repeat.";
+
 function fail(data: unknown) {
   const result = ActionsModuleSchema.safeParse(data);
   expect(result.success).toBe(false);
@@ -309,16 +313,31 @@ describe("ActionsModuleSchema — rejections", () => {
     });
   });
 
-  it("rejects action with empty steps array", () => {
-    fail({
-      actions: [{ id: "emptyEffects", steps: [] }],
+  it("rejects action with empty steps array, with the end-turn hint", () => {
+    const result = ActionsModuleSchema.safeParse({
+      actions: [{ id: "endTurn", steps: [] }],
     });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toHaveLength(1);
+    expect(result.error!.issues[0].path).toEqual(["actions", 0, "steps"]);
+    expect(result.error!.issues[0].message).toBe(NO_EFFECT_HINT);
   });
 
-  it("rejects action with only input steps", () => {
-    fail({
+  it("rejects action with only input steps, with the end-turn hint", () => {
+    const result = ActionsModuleSchema.safeParse({
       actions: [{ id: "inputsOnly", steps: [{ input: "x", type: { kind: "boolean" } }] }],
     });
+    expect(result.success).toBe(false);
+    expect(result.error!.issues).toHaveLength(1);
+    expect(result.error!.issues[0].path).toEqual(["actions", 0, "steps"]);
+    expect(result.error!.issues[0].message).toBe(NO_EFFECT_HINT);
+  });
+
+  it("accepts an action with a single effect step", () => {
+    const result = ActionsModuleSchema.safeParse({
+      actions: [{ id: "draw", steps: [{ effectRef: "drawFromDeck" }] }],
+    });
+    expect(result.success).toBe(true);
   });
 
   it("rejects the old inputs/effects shape", () => {

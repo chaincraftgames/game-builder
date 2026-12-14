@@ -88,6 +88,75 @@ There is no workaround when one player's action must change every other player's
 at once (for example, "each other player draws a card from their own deck"). Record it under
 `## Gaps` in `brief.md` and simplify the rule.
 
+## A loop cannot end when every player passes
+
+A loop `endCondition: until-pass` passes the schema, but `validate` reports it as not supported.
+(`repeat` with `count: until-pass` inside a turn grammar works; it ends one player's turn, not the
+loop.)
+
+**Do:** track passing in a boolean player property and end the loop with an expression:
+
+- a `passed` player property, `default: false`;
+- a `pass` action that sets `passed` to `true` with `target: actor`;
+- every other action in the turn sets `passed` to `false` with `target: all`, so anyone who passed
+  plays again after someone acts;
+- the loop ends with `endCondition: "count(players, not player.property.passed) == 0"` and
+  `checkAfter: turn`, so it ends right after the last player in a row passes.
+
+```yaml
+actions:
+  actions:
+    - id: act
+      steps:
+        # ...the action's own steps...
+        - effect: set-state
+          path: player.property.passed
+          value: false
+          target: all
+    - id: pass
+      steps:
+        - effect: set-state
+          path: player.property.passed
+          value: true
+          target: actor
+flow:
+  root:
+    kind: game
+    children:
+      - kind: loop
+        id: rounds
+        endCondition: "count(players, not player.property.passed) == 0"
+        checkAfter: turn
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+            grammar:
+              kind: choice
+              options:
+                - { kind: action, ref: act }
+                - { kind: action, ref: pass }
+```
+
+## Grids are square, game- or player-scoped, and hold pieces directly
+
+- **Position options need a grid.** An `inventory-position` input offers its cells as options only
+  on a `structure: grid` inventory. On `line`, `stack` or `graph` inventories it has no option
+  list, and a `filter` on one fails `compile` as not supported.
+- **Square only.** `gridShape` accepts only `square`. Hex boards are planned.
+- **Game- or player-scoped only.** A grid inventory on a gamepiece (a board piece with its own
+  grid) is not supported: position options, `piece.row` / `piece.col` and the spatial functions
+  look only at game- and player-scoped grids.
+- **Direct occupancy only.** A piece's position is the cell that holds it. A piece inside another
+  piece's inventory (a unit on a tile piece) has no position of its own.
+- **No `grid-row` placement.** `{ kind: grid-row, ... }` passes the schema, but `validate` reports
+  it as not supported. Place pieces one at a time with `{ kind: grid-cell, row, col }` (0-based).
+
+**Do:** model the board as one game-scoped (or one per player) square grid and put pieces in its
+cells directly. If the game needs a hex board, several boards per player, or pieces stacked on
+tiles, record it under `## Gaps` in `brief.md`: the rule and what you simplified.
+
 ## Distances and paths do not cross grids
 
 `distance`, `reachable` and `pathLength` need both positions on the same grid. Two players' grids of

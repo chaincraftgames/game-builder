@@ -1282,8 +1282,8 @@ catalog:
     - { typeId: unit, properties: { owner: "" }, quantity: 6 }
 `;
 
-  async function start() {
-    const result = validate(load(SPEC));
+  async function start(spec = SPEC) {
+    const result = validate(load(spec));
     if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
     const controller = new GameController(assembleModule(result.spec, "skirmish"));
     await controller.init("skirmish-e2e", ["alice", "bob"]);
@@ -1371,6 +1371,58 @@ catalog:
 
     // 0:2 is only reachable by going through bob's unit.
     await expect(answer(controller, "alice", "0:2")).rejects.toBeDefined();
+  });
+
+  // Dead-end pruning (docs/duelyst-gaps-plan.md 1e).
+
+  it("does not offer a unit that has no reachable cell", async () => {
+    const controller = await start(SPEC.replace("        count: 3\n        children:", "        count: 4\n        children:"));
+    const unitAt = (key: string) => cells(controller)[key] as string;
+
+    await answer(controller, "alice", "0:0");
+    await answer(controller, "bob", "0:1");
+    await choose(controller, "alice", "place");
+    await answer(controller, "alice", "1:0");
+    await choose(controller, "bob", "place");
+    await answer(controller, "bob", "1:1");
+
+    await choose(controller, "alice", "move");
+    await answer(controller, "alice", unitAt("1:0"));
+    expect(options(controller, "alice")).toEqual(["2:0", "2:1"]);
+    await answer(controller, "alice", "2:1");
+
+    await choose(controller, "bob", "place");
+    expect(options(controller, "bob")).toEqual(["0:2", "1:0", "1:2"]);
+    await answer(controller, "bob", "1:0");
+
+    // Board: row 0 = A B ., row 1 = B B ., row 2 = . A . — alice's unit at 0:0 is boxed in.
+    const stuck = unitAt("0:0");
+    expect(ownerOf(controller, stuck)).toBe("alice");
+    expect(offeredActions(controller, "alice")).toEqual(["place", "move"]);
+    await choose(controller, "alice", "move");
+    expect(options(controller, "alice")).toEqual([unitAt("2:1")]);
+  });
+
+  it("does not offer move when none of the actor's units can move", async () => {
+    // Placement anywhere, so alice can still place while her only unit is boxed in.
+    const spec = SPEC.replace(/filter: 'cell\.empty and \(count[^\n]*/, "filter: cell.empty");
+    const controller = await start(spec);
+
+    await answer(controller, "alice", "2:0");
+    await answer(controller, "bob", "0:1");
+
+    await choose(controller, "alice", "move");
+    await answer(controller, "alice", cells(controller)["2:0"] as string);
+    expect(options(controller, "alice")).toEqual(["0:0", "1:0", "1:1", "2:1", "2:2"]);
+    await answer(controller, "alice", "0:0");
+
+    await choose(controller, "bob", "place");
+    await answer(controller, "bob", "1:0");
+
+    // Alice's only unit (0:0) is boxed in by bob's units at 0:1 and 1:0: move is pruned, so the
+    // lone remaining action (place) is chosen for her and she is asked for its cell.
+    expect(controller.promptFor("alice")!.input.id).toBe("dest");
+    expect(options(controller, "alice")).toEqual(["0:2", "1:1", "1:2", "2:0", "2:1", "2:2"]);
   });
 });
 
@@ -1740,5 +1792,118 @@ ${grammar}
     await pass("alice");
     expect([prop("alice", "starts"), prop("alice", "ends"), prop("alice", "acts")]).toEqual([1, 1, 2]);
     expect(controller.promptFor("bob")).toBeDefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// "Loop until every player has passed" with a state flag (docs/duelyst-gaps-plan.md 1f).
+// Loop endCondition until-pass is unsupported; this is the documented pattern.
+// ---------------------------------------------------------------------------
+
+describe("Compiler e2e — loop until every player has passed (state flag)", () => {
+  const SPEC = `
+metadata:
+  name: Pass Flag
+  playerCount: { min: 3, max: 3 }
+state:
+  player:
+    properties:
+      - id: passed
+        type: { kind: boolean }
+        default: false
+        description: True once the player has passed since anyone last acted.
+      - id: acts
+        type: { kind: number, min: 0, max: 20 }
+        default: 0
+        description: Acts taken.
+actions:
+  actions:
+    - id: act
+      label: Act
+      description: Act; every player may act again before the round ends.
+      steps:
+        - effect: set-state
+          path: player.property.acts
+          value: { delta: 1 }
+          target: actor
+        - effect: set-state
+          path: player.property.passed
+          value: false
+          target: all
+    - id: pass
+      label: Pass
+      description: Pass.
+      steps:
+        - effect: set-state
+          path: player.property.passed
+          value: true
+          target: actor
+flow:
+  root:
+    kind: game
+    label: Pass Flag
+    children:
+      - kind: loop
+        id: rounds
+        endCondition: "count(players, not player.property.passed) == 0"
+        checkAfter: turn
+        children:
+          - kind: turn
+            id: acting
+            actor: all
+            turnOrder: { kind: seat, direction: clockwise }
+            grammar:
+              kind: choice
+              options:
+                - { kind: action, ref: act }
+                - { kind: action, ref: pass }
+`;
+
+  async function start() {
+    const result = validate(load(SPEC));
+    if (!result.valid) throw new Error(JSON.stringify(result.errors, null, 2));
+    const controller = new GameController(assembleModule(result.spec, "pass-flag"));
+    await controller.init("pass-flag-e2e", ["alice", "bob", "carol"]);
+    const passed = (playerId: string) => controller.getState().players[playerId].properties.passed;
+    const acts = (playerId: string) => Number(controller.getState().players[playerId].properties.acts);
+    const choose = (playerId: string, actionId: "act" | "pass") =>
+      controller.processAction({ playerId, value: { kind: "act", actionId } });
+    return { controller, passed, acts, choose };
+  }
+
+  it("ends the loop right after the last player in a row passes", async () => {
+    const { controller, passed, choose } = await start();
+
+    await choose("alice", "act");
+    await choose("bob", "pass");
+    await choose("carol", "pass");
+    expect(controller.isComplete).toBe(false);
+    expect(controller.promptFor("alice")).toBeDefined();
+
+    await choose("alice", "pass");
+    expect(["alice", "bob", "carol"].map(passed)).toEqual([true, true, true]);
+    expect(controller.isComplete).toBe(true);
+  });
+
+  it("an action resets every player's flag, so passed players play again", async () => {
+    const { controller, passed, acts, choose } = await start();
+
+    await choose("alice", "pass");
+    await choose("bob", "pass");
+    expect(["alice", "bob", "carol"].map(passed)).toEqual([true, true, false]);
+
+    await choose("carol", "act");
+    expect(["alice", "bob", "carol"].map(passed)).toEqual([false, false, false]);
+    expect(controller.isComplete).toBe(false);
+    expect(controller.promptFor("alice")).toBeDefined();
+
+    await choose("alice", "act");
+    await choose("bob", "pass");
+    await choose("carol", "pass");
+    expect(controller.isComplete).toBe(false);
+
+    await choose("alice", "pass");
+    expect(controller.isComplete).toBe(true);
+    expect(["alice", "bob", "carol"].map(acts)).toEqual([1, 0, 1]);
   });
 });

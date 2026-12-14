@@ -41,8 +41,28 @@ describe("repro tokens", () => {
     expect(parseRepro("p4-s7-g12")).toEqual(id);
   });
 
+  it("round-trips a non-default decision limit", () => {
+    const id = { seed: 7, playerCount: 2, index: 3, maxDecisions: 10000 };
+    expect(formatRepro(id)).toBe("p2-s7-g3-m10000");
+    expect(parseRepro("p2-s7-g3-m10000")).toEqual(id);
+  });
+
+  it("omits the limit when it is the default or absent, and still parses old tokens", () => {
+    expect(formatRepro({ seed: 1, playerCount: 2, index: 0, maxDecisions: 2000 })).toBe("p2-s1-g0");
+    expect(formatRepro({ seed: 1, playerCount: 2, index: 0, maxDecisions: undefined })).toBe("p2-s1-g0");
+    expect(parseRepro("p2-s1-g0")).toEqual({ seed: 1, playerCount: 2, index: 0 });
+  });
+
+  it("carries a non-default limit into reports", async () => {
+    const games = await playRun(module, { seed: 1, games: 2, playerCounts: [2], maxDecisions: 5000 });
+    const result = buildReport({ spec, module, nodePaths, games, seed: 1, maxDecisions: 5000 });
+    expect(result.summary.playerCounts[0].outcomes.every((o) => o.example.endsWith("-m5000"))).toBe(true);
+    expect(result.summary.actionExamples.every((a) => a.repro.endsWith("-m5000"))).toBe(true);
+    expect(buildReport({ spec, module, nodePaths, games, seed: 1 }).summary.actionExamples[0].repro).not.toContain("-m");
+  });
+
   it("rejects malformed tokens", () => {
-    for (const token of ["", "p2-s1", "p2-s1-g", "2-1-1", "p0-s1-g0", "p2-s-1-g0", "p2-s1-g0-x", "pa-s1-g0"]) {
+    for (const token of ["", "p2-s1", "p2-s1-g", "2-1-1", "p0-s1-g0", "p2-s-1-g0", "p2-s1-g0-x", "pa-s1-g0", "p2-s1-g0-m", "p2-s1-g0-m0", "p2-s1-g0-m-5"]) {
       expect(parseRepro(token)).toBeNull();
     }
   });

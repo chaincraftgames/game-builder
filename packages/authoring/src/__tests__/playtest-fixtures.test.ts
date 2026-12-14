@@ -106,7 +106,7 @@ describe.each(CASES)("fixture $fixture", (c) => {
     it("--replay of the finding's repro reproduces it", async () => {
       fixture(c.fixture);
       const finding = (await run()).diagnostics.find((d: Repro) => d.code === c.code) as Repro;
-      expect(finding.repro).toMatch(/^p2-s1-g\d+$/);
+      expect(finding.repro).toMatch(new RegExp(`^p2-s1-g\\d+-m${MAX_DECISIONS}$`));
 
       const replay = await run({ replay: finding.repro });
       const again = replay.diagnostics.find((d) => d.code === c.code);

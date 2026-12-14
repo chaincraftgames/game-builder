@@ -24,6 +24,7 @@ export const ValidationCode = {
   UnusedAction: "unused-action",
   UnboundPassive: "unbound-passive",
   UnboundSlot: "unbound-slot",
+  IdIdentifiesHiddenPiece: "id-identifies-hidden-piece",
 } as const;
 
 export type ValidationCode = (typeof ValidationCode)[keyof typeof ValidationCode];

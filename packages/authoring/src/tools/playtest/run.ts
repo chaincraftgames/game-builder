@@ -2,18 +2,24 @@
 // Playtest runs and repro tokens.
 //
 // A game is identified by (base seed, player count, index). Both of its seeds are derived from
-// that triple, so the token `p<players>-s<seed>-g<index>` is enough to replay it.
+// that triple, so the token `p<players>-s<seed>-g<index>` is enough to replay it. A non-default
+// decision limit is part of the game, so it is appended as `-m<limit>`.
 // ---------------------------------------------------------------------------
 
 import type { CompiledGameModule } from "@chaincraft/runtime";
 import type { PlayedGame } from "#authoring/tools/playtest/checks.js";
 import { playGame } from "#authoring/tools/playtest/driver.js";
 
+/** Default decision limit per game. */
+export const DEFAULT_MAX_DECISIONS = 2000;
+
 /** Identifies one game of a run. `index` counts from 0 within its player count. */
 export interface ReplayId {
   seed: number;
   playerCount: number;
   index: number;
+  /** The decision limit the game was played with; absent in tokens that use the default. */
+  maxDecisions?: number;
 }
 
 /** Options for {@link playOne} and {@link playRun}; `maxDecisions` must match for a faithful replay. */
@@ -52,21 +58,27 @@ export const gameSeedFor = (id: ReplayId): number => derive(GAME_SALT, id);
 /** Seed for the random player, independent of the game RNG. */
 export const policySeedFor = (id: ReplayId): number => derive(POLICY_SALT, id);
 
-/** `p<players>-s<seed>-g<index>`. */
+/** `p<players>-s<seed>-g<index>`, plus `-m<limit>` when the limit isn't the default. */
 export const formatRepro = (id: ReplayId): string =>
-  `p${id.playerCount}-s${id.seed}-g${id.index}`;
+  `p${id.playerCount}-s${id.seed}-g${id.index}` +
+  (id.maxDecisions === undefined || id.maxDecisions === DEFAULT_MAX_DECISIONS
+    ? ""
+    : `-m${id.maxDecisions}`);
 
 /** The inverse of {@link formatRepro}; `null` when the token is malformed. */
 export function parseRepro(token: string): ReplayId | null {
-  const match = /^p(\d+)-s(\d+)-g(\d+)$/.exec(token.trim());
+  const match = /^p(\d+)-s(\d+)-g(\d+)(?:-m(\d+))?$/.exec(token.trim());
   if (!match) return null;
-  const [playerCount, seed, index] = match.slice(1).map(Number);
+  const [playerCount, seed, index] = match.slice(1, 4).map(Number);
   if (
     ![playerCount, seed, index].every(Number.isSafeInteger) ||
     playerCount < 1
   )
     return null;
-  return { playerCount, seed, index };
+  if (match[4] === undefined) return { playerCount, seed, index };
+  const maxDecisions = Number(match[4]);
+  if (!Number.isSafeInteger(maxDecisions) || maxDecisions < 1) return null;
+  return { playerCount, seed, index, maxDecisions };
 }
 
 /** Player ids in seat order: `p1..pN`. */

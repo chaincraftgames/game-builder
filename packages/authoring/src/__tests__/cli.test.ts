@@ -309,6 +309,7 @@ describe("playtest", () => {
     [["--players", "2,x"], "--players must be an integer"],
     [["--players", "3"], "outside the spec's range 2-2"],
     [["--replay", "bogus"], "malformed repro token"],
+    [["--replay", "p2-s1-g0-m10001"], "decision limit over the cap of 10000"],
     [["--replay", "p3-s1-g0"], "outside the spec's range 2-2"],
     [["--replay", "p2-s1-g0", "--games", "3"], "--games can't be combined with --replay"],
     [["--replay", "p2-s1-g0", "--seed", "3"], "--seed can't be combined with --replay"],
@@ -378,6 +379,18 @@ describe("playtest", () => {
     expect(out.replay.repro).toBe(finding.repro);
     expect(out.replay.transcript.length).toBeGreaterThan(0);
     expect(out.diagnostics.map((d: { code: string }) => d.code)).toContain(finding.code);
+  });
+
+  it("a non-default --max-decisions is carried in the repro, and the token's limit wins on replay", () => {
+    writeSpec((spec) => {
+      delete (spec as Record<string, unknown>).catalog;
+    });
+    const run = JSON.parse(cc(["playtest", "--games", "1", "--max-decisions", "3000", "--json"]).stdout);
+    const finding = run.diagnostics.find((d: { repro?: string }) => d.repro !== undefined);
+    expect(finding.repro).toBe("p2-s1-g0-m3000");
+
+    const replay = JSON.parse(cc(["playtest", "--replay", finding.repro, "--max-decisions", "5", "--json"]).stdout);
+    expect(replay.replay.repro).toBe("p2-s1-g0-m3000");
   });
 
   it("--replay of a clean game prints the transcript before the summary and exits 0", () => {

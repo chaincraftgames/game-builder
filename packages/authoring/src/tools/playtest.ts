@@ -8,20 +8,20 @@ import {
   type PlaytestSummary,
 } from "#authoring/tools/playtest/report.js";
 import {
+  DEFAULT_MAX_DECISIONS,
   parseRepro,
   playerIdsFor,
   playOne,
   playRun,
 } from "#authoring/tools/playtest/run.js";
 
+export { DEFAULT_MAX_DECISIONS };
+
 /** Default games per player count. */
 export const DEFAULT_GAMES = 20;
 
 /** Default base seed. */
 export const DEFAULT_SEED = 1;
-
-/** Default decision limit per game. */
-export const DEFAULT_MAX_DECISIONS = 2000;
 
 /** Largest `games` accepted. */
 export const MAX_GAMES = 100;
@@ -45,7 +45,7 @@ export interface PlaytestOptions {
   /** Player counts to play; defaults to the spec's min and max. */
   playerCounts?: number[];
   maxDecisions?: number;
-  /** A repro token; plays that one game and ignores `games`, `seed` and `playerCounts`. */
+  /** A repro token; plays that one game and ignores `games`, `seed`, `playerCounts` and, when the token has `-m`, `maxDecisions`. */
   replay?: string;
   /** With `replay`: show the game as this player saw it (hidden information redacted). */
   as?: string;
@@ -106,6 +106,11 @@ export async function playtest(
       throw new PlaytestUsageError(
         `malformed repro token "${options.replay}" (expected p<players>-s<seed>-g<index>, e.g. p2-s1-g0)`,
       );
+    if (id.maxDecisions !== undefined && id.maxDecisions > MAX_DECISIONS_LIMIT)
+      throw new PlaytestUsageError(
+        `repro token "${options.replay}" has a decision limit over the cap of ${MAX_DECISIONS_LIMIT}`,
+      );
+    const replayLimit = id.maxDecisions ?? maxDecisions;
     checkCount(id.playerCount);
     const players = playerIdsFor(id.playerCount);
     if (options.as !== undefined && !players.includes(options.as))
@@ -113,10 +118,15 @@ export async function playtest(
         `--as ${options.as} isn't in that game (players: ${players.join(", ")})`,
       );
     const game = await playOne(module, id, {
-      maxDecisions,
+      maxDecisions: replayLimit,
       ...(options.as !== undefined && { viewer: options.as }),
     });
-    return buildReplayReport({ ...input, seed: id.seed, game });
+    return buildReplayReport({
+      ...input,
+      seed: id.seed,
+      maxDecisions: replayLimit,
+      game,
+    });
   }
 
   const playerCounts = options.playerCounts ?? [...new Set([min, max])];
@@ -134,5 +144,11 @@ export async function playtest(
     playerCounts,
     maxDecisions,
   });
-  return buildReport({ ...input, seed, games, unplayedPlayerCounts });
+  return buildReport({
+    ...input,
+    seed,
+    maxDecisions,
+    games,
+    unplayedPlayerCounts,
+  });
 }

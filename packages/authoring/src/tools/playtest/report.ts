@@ -81,6 +81,8 @@ export interface PlaytestReport {
 export interface ReportInput extends RunInput {
   /** The base seed of the run, which the repro tokens carry. */
   seed: number;
+  /** The decision limit the games were played with; tokens carry it when it isn't the default. */
+  maxDecisions?: number;
   /** Module key to project-relative file, for the diagnostics' `file`. */
   moduleFiles?: Record<string, string>;
   /** Spec player counts left unplayed because none were requested. */
@@ -98,9 +100,9 @@ export function buildReport(input: ReportInput): PlaytestReport {
     ],
     summary: {
       seed: input.seed,
-      playerCounts: summarize(input.games, input.seed),
+      playerCounts: summarize(input.games, input.seed, input.maxDecisions),
       unplayedPlayerCounts: input.unplayedPlayerCounts ?? [],
-      actionExamples: actionExamples(input.games, input.seed),
+      actionExamples: actionExamples(input.games, input.seed, input.maxDecisions),
       coverage: analysis.coverage,
     },
   };
@@ -119,6 +121,7 @@ export function buildReplayReport(input: ReplayInput): PlaytestReport {
     seed: input.seed,
     playerCount: game.playerCount,
     index: game.index,
+    maxDecisions: input.maxDecisions,
   });
   return {
     ok: analysis.errors.length === 0,
@@ -130,7 +133,7 @@ export function buildReplayReport(input: ReplayInput): PlaytestReport {
     ],
     summary: {
       seed: input.seed,
-      playerCounts: summarize([game], input.seed),
+      playerCounts: summarize([game], input.seed, input.maxDecisions),
       unplayedPlayerCounts: [],
       actionExamples: [],
       coverage: null,
@@ -145,7 +148,7 @@ export function buildReplayReport(input: ReplayInput): PlaytestReport {
 /** Converts a finding into a diagnostic, optionally including repro information. */
 function toDiagnostic(
   finding: Finding,
-  input: Pick<ReportInput, "seed" | "nodePaths" | "moduleFiles">,
+  input: Pick<ReportInput, "seed" | "maxDecisions" | "nodePaths" | "moduleFiles">,
   counted: boolean,
 ): Diagnostic {
   const lines = [
@@ -181,12 +184,17 @@ function toDiagnostic(
         seed: input.seed,
         playerCount: finding.first.playerCount,
         index: finding.first.index,
+        maxDecisions: input.maxDecisions,
       }),
     }),
   };
 }
 /** One summary per player count, in ascending order. */
-function summarize(games: PlayedGame[], seed: number): PlayerCountSummary[] {
+function summarize(
+  games: PlayedGame[],
+  seed: number,
+  maxDecisions?: number,
+): PlayerCountSummary[] {
   const counts = [...new Set(games.map((game) => game.playerCount))].sort(
     (a, b) => a - b,
   );
@@ -201,7 +209,12 @@ function summarize(games: PlayedGame[], seed: number): PlayerCountSummary[] {
       else
         tally.set(outcome, {
           games: 1,
-          example: formatRepro({ seed, playerCount, index: game.index }),
+          example: formatRepro({
+            seed,
+            playerCount,
+            index: game.index,
+            maxDecisions,
+          }),
         });
     }
     const ranked = [...tally].sort(
@@ -235,6 +248,7 @@ function summarize(games: PlayedGame[], seed: number): PlayerCountSummary[] {
 function actionExamples(
   games: PlayedGame[],
   seed: number,
+  maxDecisions?: number,
 ): PlaytestSummary["actionExamples"] {
   const first = new Map<string, string>();
   for (const game of games) {
@@ -242,7 +256,12 @@ function actionExamples(
       if (entry.kind !== "action:start" || first.has(entry.actionId)) continue;
       first.set(
         entry.actionId,
-        formatRepro({ seed, playerCount: game.playerCount, index: game.index }),
+        formatRepro({
+          seed,
+          playerCount: game.playerCount,
+          index: game.index,
+          maxDecisions,
+        }),
       );
     }
   }

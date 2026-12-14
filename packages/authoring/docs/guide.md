@@ -23,8 +23,9 @@ Warnings (exit 0) are worth a look, not goals: `action-forfeit` (an action start
 nothing to choose from), `fixed-outcome` (every game ended the same way).
 
 Each error carries a repro such as `p2-s1-g7`. Replay it with
-`chaincraft playtest --replay p2-s1-g7` (pass the same `--max-decisions` if you changed it) to
-see the full transcript. Re-run playtest after each fix; the same seed plays the same games.
+`chaincraft playtest --replay p2-s1-g7` to see the full transcript. When the run used a
+`--max-decisions` other than the default, the repro ends in the limit, as in `p2-s1-g7-m10000`,
+and the replay uses it. Re-run playtest after each fix; the same seed plays the same games.
 
 The transcript shows everything, including every player's hidden cards. To check what one player
 could see, add `--as p1`: other players' hidden pieces and answers appear as `(hidden)`, and
@@ -33,3 +34,5 @@ and public information is visible.
 
 "Not exercised" lists flow nodes, actions and passives that random play didn't reach. It is
 not a defect. Don't raise `--games` or change `--seed` to cover them.
+
+

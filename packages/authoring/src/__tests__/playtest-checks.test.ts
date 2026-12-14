@@ -106,6 +106,29 @@ describe("error checks", () => {
     expect(error.message).toContain("250 decisions");
   });
 
+  describe("playtest-no-end hint", () => {
+    const noEnd = played({ kind: "max-decisions" }, [turnStart]);
+    const SLOW = "random play may just be slow";
+
+    it("keeps the end-condition hint when no game finished", () => {
+      const [error] = analyze([noEnd]).errors;
+      expect(error.hint).toContain("winConditions and loop endConditions");
+      expect(error.hint).not.toContain(SLOW);
+    });
+
+    it("says random play may be slow when a game of the same player count finished", () => {
+      const [error] = analyze([noEnd, played(OUTCOME, [turnStart], 1)]).errors;
+      expect(error.hint).toContain(SLOW);
+      expect(error.hint).toContain("--max-decisions (up to 10000)");
+    });
+
+    it("decides per player count", () => {
+      const threePlayerFinished = played(OUTCOME, [turnStart], 0, 3);
+      const [error] = analyze([noEnd, threePlayerFinished]).errors;
+      expect(error.hint).toContain("winConditions and loop endConditions");
+    });
+  });
+
   it("playtest-ends-immediately fires when the game completes with no turn", () => {
     const [error] = analyze([played(OUTCOME, [{ kind: "complete", reason: "most tricks" }])]).errors;
     expect(error).toMatchObject({

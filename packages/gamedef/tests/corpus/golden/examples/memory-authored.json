@@ -370,112 +370,96 @@
     "catalog": {
       "entries": [
         {
-          "id": "c01",
           "typeId": "card",
           "properties": {
             "picture": "apple"
           }
         },
         {
-          "id": "c02",
           "typeId": "card",
           "properties": {
             "picture": "apple"
           }
         },
         {
-          "id": "c03",
           "typeId": "card",
           "properties": {
             "picture": "banana"
           }
         },
         {
-          "id": "c04",
           "typeId": "card",
           "properties": {
             "picture": "banana"
           }
         },
         {
-          "id": "c05",
           "typeId": "card",
           "properties": {
             "picture": "cherry"
           }
         },
         {
-          "id": "c06",
           "typeId": "card",
           "properties": {
             "picture": "cherry"
           }
         },
         {
-          "id": "c07",
           "typeId": "card",
           "properties": {
             "picture": "grape"
           }
         },
         {
-          "id": "c08",
           "typeId": "card",
           "properties": {
             "picture": "grape"
           }
         },
         {
-          "id": "c09",
           "typeId": "card",
           "properties": {
             "picture": "lemon"
           }
         },
         {
-          "id": "c10",
           "typeId": "card",
           "properties": {
             "picture": "lemon"
           }
         },
         {
-          "id": "c11",
           "typeId": "card",
           "properties": {
             "picture": "orange"
           }
         },
         {
-          "id": "c12",
           "typeId": "card",
           "properties": {
             "picture": "orange"
           }
         },
         {
-          "id": "c13",
           "typeId": "card",
           "properties": {
             "picture": "pear"
           }
         },
         {
-          "id": "c14",
           "typeId": "card",
           "properties": {
             "picture": "pear"
           }
         },
         {
-          "id": "c15",
           "typeId": "card",
           "properties": {
             "picture": "plum"
           }
         },
         {
-          "id": "c16",
           "typeId": "card",
           "properties": {
             "picture": "plum"

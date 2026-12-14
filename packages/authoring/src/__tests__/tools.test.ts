@@ -126,6 +126,21 @@ describe("validate", () => {
     expect(result.diagnostics).toEqual([expect.objectContaining({ severity: "warning", code: "unused-effect" })]);
   });
 
+  it("carries the end-turn hint for an action with no steps", () => {
+    splitExample("high-card", (spec) => {
+      (spec.actions.actions as Array<unknown>).push({ id: "endTurn", steps: [] });
+    });
+    const result = validate(dir);
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({
+        severity: "error",
+        file: "spec/actions.yaml",
+        message: expect.stringContaining("use `passable: true` on a choice or `count: until-pass` on a repeat"),
+      }),
+    );
+  });
+
   it("returns loader errors without running gamedef", () => {
     splitExample("high-card");
     writeFileSync(join(dir, "spec", "bad.yaml"), "effect:\n  effects: []\n");

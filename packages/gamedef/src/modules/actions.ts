@@ -324,6 +324,10 @@ export const ActionStepSchema = keyedUnion({
 // Action schema
 // ---------------------------------------------------------------------------
 
+const NO_EFFECT_STEP_MESSAGE =
+  "An action needs at least one effect or effectRef step. To let a player end their turn or pass, " +
+  "no action is needed: use `passable: true` on a choice or `count: until-pass` on a repeat.";
+
 /**
  * @example Draw a card once per turn (named-effect ref)
  * ```yaml
@@ -582,9 +586,9 @@ export const ActionSchema = z
       ),
     steps: z
       .array(ActionStepSchema)
-      .min(1)
+      .min(1, { error: NO_EFFECT_STEP_MESSAGE, abort: true })
       .refine((steps) => steps.some((s) => !("input" in s)), {
-        message: "An action needs at least one effect or effectRef step.",
+        message: NO_EFFECT_STEP_MESSAGE,
       })
       .describe(
         "Ordered steps executed when this action is taken. Input steps ('input: <id>') " +
@@ -596,8 +600,10 @@ export const ActionSchema = z
       ),
   })
   .describe(
-    "A named, player-initiatable game operation. Input steps declare what the player supplies; " +
-      "effect steps declare how the game state changes. " +
+    "A named, player-initiatable game operation that changes game state. Input steps declare what " +
+      "the player supplies; effect steps declare how the game state changes. Ending a turn or " +
+      "passing without changing state is not an action: use `passable: true` on a choice or " +
+      "`count: until-pass` on a repeat in the turn grammar. " +
       "Referenced by flow phases (which actions are available) and gamepiece action slots.",
   );
 

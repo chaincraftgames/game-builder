@@ -197,7 +197,7 @@ function checkFlowNode(node: Obj, path: string, out: CompileIssue[]): void {
         unsupportedIssue(
           `${path}.endCondition`,
           `loop endCondition "until-pass"`,
-          "Use an endCondition expression or a `count`.",
+          "Use an endCondition expression or a `count`. To end when every player has passed, see `chaincraft docs known-gaps`.",
         ),
       );
     }

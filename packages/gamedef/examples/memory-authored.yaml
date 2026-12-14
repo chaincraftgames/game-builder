@@ -10,10 +10,9 @@
 # The game ends when the grid is empty. The player with more points wins and
 # 4-4 is a draw.
 #
-# The spec below is the authored spec unchanged; only this header was added.
-#
-# Known limits:
-#  - Card ids are neutral (c01 to c16) so ids do not reveal pictures.
+# The spec below is the authored spec, except that the catalog ids c01 to c16
+# were removed: a catalog id pairs a card with its hidden picture, so even a
+# neutral id identifies the card to anyone who can see the catalog.
 # ---------------------------------------------------------------------------
 
 actions:
@@ -93,68 +92,52 @@ actions:
           to: face-down
 catalog:
   entries:
-    - id: c01
-      typeId: card
+    - typeId: card
       properties:
         picture: apple
-    - id: c02
-      typeId: card
+    - typeId: card
       properties:
         picture: apple
-    - id: c03
-      typeId: card
+    - typeId: card
       properties:
         picture: banana
-    - id: c04
-      typeId: card
+    - typeId: card
       properties:
         picture: banana
-    - id: c05
-      typeId: card
+    - typeId: card
       properties:
         picture: cherry
-    - id: c06
-      typeId: card
+    - typeId: card
       properties:
         picture: cherry
-    - id: c07
-      typeId: card
+    - typeId: card
       properties:
         picture: grape
-    - id: c08
-      typeId: card
+    - typeId: card
       properties:
         picture: grape
-    - id: c09
-      typeId: card
+    - typeId: card
       properties:
         picture: lemon
-    - id: c10
-      typeId: card
+    - typeId: card
       properties:
         picture: lemon
-    - id: c11
-      typeId: card
+    - typeId: card
       properties:
         picture: orange
-    - id: c12
-      typeId: card
+    - typeId: card
       properties:
         picture: orange
-    - id: c13
-      typeId: card
+    - typeId: card
       properties:
         picture: pear
-    - id: c14
-      typeId: card
+    - typeId: card
       properties:
         picture: pear
-    - id: c15
-      typeId: card
+    - typeId: card
       properties:
         picture: plum
-    - id: c16
-      typeId: card
+    - typeId: card
       properties:
         picture: plum
 effects:

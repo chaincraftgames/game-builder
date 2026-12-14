@@ -17,6 +17,7 @@
  *   8. SpecVersion        — metadata.specVersion must not exceed CURRENT_SPEC_VERSION
  *   9. UnusedContent      — warnings for effects, actions and passives nothing references
  * 10. FaceState          — revealed properties and flip effects need a type with hasFaceState
+ * 11. HiddenPieceIds    — warns when an authored catalog id identifies a piece with hidden properties
  *
  * Usage:
  *   import { validate } from "@chaincraft/gamedef/validator";
@@ -37,6 +38,7 @@ import { MessageTemplateValidator } from "#gamedef/validator/validators/message-
 import { SpecVersionValidator } from "#gamedef/validator/validators/spec-version.js";
 import { UnusedContentValidator } from "#gamedef/validator/validators/unused-content.js";
 import { FaceStateValidator } from "#gamedef/validator/validators/face-state.js";
+import { HiddenPieceIdsValidator } from "#gamedef/validator/validators/hidden-piece-ids.js";
 import { schemaIssues } from "#gamedef/validator/schema-issues.js";
 
 // Re-export types so consumers only need one import path.
@@ -60,6 +62,7 @@ const VALIDATORS: SpecValidator[] = [
   new SpecVersionValidator(),
   new UnusedContentValidator(),
   new FaceStateValidator(),
+  new HiddenPieceIdsValidator(),
 ];
 
 /**

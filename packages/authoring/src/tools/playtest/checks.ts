@@ -95,6 +95,12 @@ const FIXED_OUTCOME_MIN_GAMES = 10;
 /** The path to the win conditions in the game spec. */
 const WIN_CONDITIONS_PATH = "flow.root.winConditions";
 
+const NO_END_HINT =
+  "Check that winConditions and loop endConditions can become true, and that the actions change the state they read.";
+
+const SLOW_END_HINT =
+  "Some games finished, so the end condition can be reached; random play may just be slow. Re-run with --max-decisions (up to 10000). If games still do not finish, check that players are forced to make progress.";
+
 /** Replaces runtime messages that name engine internals (e.g. `effect "undefined"` for inline custom steps). */
 const UNSUPPORTED_MESSAGES: Partial<Record<FaultCode, string>> = {
   "no-custom-handler": "The game reached a `kind: custom` effect, which playtest can't run.",
@@ -133,8 +139,19 @@ export function analyzeRun(input: RunInput): RunAnalysis {
   const catalog = missingCatalog(spec);
   if (catalog) errors.set(findingKey(catalog), catalog);
 
+  const finishedCounts = new Set(
+    games
+      .filter((game) => game.result.end.kind === "complete")
+      .map((game) => game.playerCount),
+  );
   for (const game of games) {
-    merge(errors, game, gameErrors(game.result, spec, nodePaths), games.length);
+    const someFinished = finishedCounts.has(game.playerCount);
+    merge(
+      errors,
+      game,
+      gameErrors(game.result, spec, nodePaths, someFinished),
+      games.length,
+    );
   }
   for (const game of healthy) {
     merge(warnings, game, gameWarnings(game.result, spec), healthy.length);
@@ -152,11 +169,16 @@ export function analyzeRun(input: RunInput): RunAnalysis {
   };
 }
 
-/** Generates a unique key for a finding based on its code, path, and message. */
+/** Generates a unique key for a finding based on its code, path, message and hint. */
 function findingKey(
-  finding: Pick<Finding, "code" | "path" | "message">,
+  finding: Pick<Finding, "code" | "path" | "message" | "hint">,
 ): string {
-  return JSON.stringify([finding.code, finding.path ?? null, finding.message]);
+  return JSON.stringify([
+    finding.code,
+    finding.path ?? null,
+    finding.message,
+    finding.hint,
+  ]);
 }
 
 /** Adds one game's findings; a finding repeated within a game counts that game once. */
@@ -182,6 +204,7 @@ function gameErrors(
   result: GameResult,
   spec: ModularGameSpec,
   nodePaths: Record<string, string>,
+  someFinished: boolean,
 ): Base[] {
   const { end, transcript } = result;
   const found: Base[] = [];
@@ -235,7 +258,7 @@ function gameErrors(
       code: "playtest-no-end",
       severity: "error",
       message: `The game did not finish within ${result.decisions} decisions.`,
-      hint: "Check that winConditions and loop endConditions can become true, and that the actions change the state they read.",
+      hint: someFinished ? SLOW_END_HINT : NO_END_HINT,
       ...(path !== undefined && { path }),
     });
   } else if (!transcript.some((entry) => entry.kind === "turn:start")) {

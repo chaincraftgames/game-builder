@@ -37,6 +37,19 @@
  * - `turn` nodes also take `onTurnStart` / `onTurnEnd`, which run once per acting
  *   player with that player bound as `actor` — per-player upkeep such as refilling
  *   a resource at the start of each player's own turn.
+ * - A turn ends when its grammar completes; no end-turn or pass action is needed.
+ *   `passable: true` on a choice makes one action optional. A repeat with
+ *   `count: until-pass` lets the player act any number of times, then pass:
+ *   ```yaml
+ *   grammar:
+ *     kind: repeat
+ *     count: until-pass
+ *     body:
+ *       kind: choice
+ *       options:
+ *         - { kind: action, ref: playCard }
+ *         - { kind: action, ref: attack }
+ *   ```
  * - Interrupt windows are the correct home for reactive/cancel mechanics.
  *   The action's `interrupt[]` field declares eligibility; the window declares
  *   the trigger, timing, and which players can respond.
@@ -571,10 +584,10 @@ export const TurnGrammarNodeSchema: z.ZodType<TurnGrammarNode> = z.lazy(() =>
             .boolean()
             .optional()
             .describe(
-              "If true, the engine adds an implicit 'pass' option to the choice. " +
-                "Use for optional turns (play a card or skip). Required when this choice is " +
-                "the body of a repeat with count: 'until-pass', or inside a negotiation. " +
-                "When all players consecutively choose pass, the enclosing phase or negotiation ends.",
+              "If true, the player may pass instead of choosing an option. Passing takes no action " +
+                "and moves on; if this choice is the whole grammar, it ends the turn. " +
+                "Use for optional turns (play a card or skip). Do not define an end-turn or pass " +
+                "action for this.",
             ),
         })
         .describe(
@@ -624,10 +637,11 @@ export const TurnGrammarNodeSchema: z.ZodType<TurnGrammarNode> = z.lazy(() =>
               z
                 .literal("until-pass")
                 .describe(
-                  "Repeat until the player passes. " +
-                    "The body must be a passable choice (passable: true). " +
-                    "Also acts as a subflow exit signal: if all players consecutively pass, " +
-                    "the enclosing phase or negotiation ends.",
+                  "Repeat until the player passes: the player takes any number of actions, then " +
+                    "passes to stop (ending the turn if this repeat is the whole grammar). Pass is " +
+                    "offered before every iteration, including the first, so the body needs no " +
+                    "`passable`. This is how a player ends an open-ended turn; do not define an " +
+                    "end-turn action.",
                 ),
             ])
             .describe(
@@ -636,13 +650,18 @@ export const TurnGrammarNodeSchema: z.ZodType<TurnGrammarNode> = z.lazy(() =>
         })
         .describe(
           "Repeat a grammar node a fixed number of times, until a rule holds, or until the player passes. " +
-            "For unlimited-actions-until-pass turns, use count: 'until-pass' with a passable choice body. " +
+            "For 'act as often as you like, then end the turn', use count: 'until-pass' with a choice body. " +
             "For 'keep acting while a rule says so' turns, use count: { until: <expression> }.",
         ),
     ])
     .describe(
       "A composable turn grammar node. Describes what one player does within their turn. " +
-        "Nodes compose recursively: a choice can contain sequences, sequences can contain repeats, etc.",
+        "Nodes compose recursively: a choice can contain sequences, sequences can contain repeats, etc. " +
+        "The turn ends when the grammar completes. Ending the turn is not an action: to let the " +
+        "player skip or stop, use `passable: true` on a choice (one optional action) or a repeat with " +
+        "`count: until-pass` (any number of actions, then pass). Per-player end-of-turn effects go in " +
+        "the turn node's `onTurnEnd` hook. Define a pass action only when passing changes game state " +
+        "(e.g. sets a flag that a loop endCondition reads).",
     ),
 );
 
@@ -805,7 +824,10 @@ export const FlowNodeSchema: z.ZodType<FlowNode> = z.lazy(() =>
               "Defaults to clockwise seat order from seat 1. Not allowed with actor { player }.",
           ),
           grammar: TurnGrammarNodeSchema.describe(
-            "What the acting player does on their turn. Compose sequence/choice/repeat as needed.",
+            "What the acting player does on their turn. Compose sequence/choice/repeat as needed. " +
+              "The turn ends when the grammar completes; do not define an end-turn or pass action. " +
+              "To let the player stop early, use `passable: true` on a choice or " +
+              "`count: until-pass` on a repeat.",
           ),
           timeLimit: z
             .number()
