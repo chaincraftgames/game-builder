@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, USAGE, type Command } from "#authoring/commands.js";
 import {
@@ -17,11 +17,12 @@ import {
   ManifestError,
   MANIFEST_FILE,
   readManifest,
+  SPEC_DIR,
   type Manifest,
 } from "#authoring/project.js";
 import { compile, type CompileSummary } from "#authoring/tools/compile.js";
 import { docs } from "#authoring/tools/docs.js";
-import { exportProject } from "#authoring/tools/export.js";
+import { exportProject, type ExportResult } from "#authoring/tools/export.js";
 import { init, InitConflictError } from "#authoring/tools/init.js";
 import {
   MAX_DECISIONS_LIMIT,
@@ -407,21 +408,40 @@ async function main(argv: string[], cwd: string): Promise<number> {
     );
     return 1;
   } else if (command === "export") {
-    const { failure } = checkManifest(root, versions);
-    const result = failure ?? exportProject(root);
-    if (result.ok && "yaml" in result && result.yaml !== undefined) {
-      if (values.json && values.output === undefined) {
-        console.log(JSON.stringify({ command, ok: true, diagnostics: [], document: result.document, versions }, null, 2));
-      } else if (values.output !== undefined) {
-        writeFileSync(resolve(cwd, values.output), result.yaml);
-        console.error(`wrote ${values.output}`);
+    const checked = checkManifest(root, versions);
+    warning = checked.warning;
+    const result: ExportResult = checked.failure ?? exportProject(root);
+    const out = values.output;
+    /** Why the file couldn't be written, if it couldn't. */
+    let problem: string | undefined;
+    if (result.ok && out !== undefined) {
+      const target = resolve(cwd, out);
+      const specDir = resolve(root, SPEC_DIR);
+      if (target === specDir || target.startsWith(specDir + sep)) {
+        problem = `-o must not point inside ${SPEC_DIR}/: the export would be read back as a spec file`;
       } else {
-        process.stdout.write(result.yaml);
+        try {
+          writeFileSync(target, result.yaml!);
+        } catch (err) {
+          problem = `could not write ${out}: ${(err as Error).message}`;
+        }
       }
-      trace(root, command, 0, []);
+    }
+    if (result.ok && !problem) {
+      if (warning) console.error(warning);
+      if (values.json) {
+        const body = out !== undefined ? { output: out } : { document: result.document };
+        console.log(JSON.stringify({ command, ok: true, diagnostics: result.diagnostics, ...body, versions }, null, 2));
+      } else if (out !== undefined) {
+        console.error(`wrote ${out}`);
+      } else {
+        process.stdout.write(result.yaml!);
+      }
+      trace(root, command, 0, result.diagnostics);
       return 0;
     }
-    outcome = { ok: false, diagnostics: result.diagnostics };
+    const failed: Diagnostic[] = problem ? [{ severity: "error", code: AuthoringCode.ExportFailed, message: problem }] : [];
+    outcome = { ok: false, diagnostics: [...result.diagnostics, ...failed] };
   } else if (command === "playtest") {
     try {
       ({ outcome, warning } = await runPlaytest(
