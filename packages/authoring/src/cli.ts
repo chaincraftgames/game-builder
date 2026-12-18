@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, USAGE, type Command } from "#authoring/commands.js";
 import {
@@ -15,10 +17,12 @@ import {
   ManifestError,
   MANIFEST_FILE,
   readManifest,
+  SPEC_DIR,
   type Manifest,
 } from "#authoring/project.js";
 import { compile, type CompileSummary } from "#authoring/tools/compile.js";
 import { docs } from "#authoring/tools/docs.js";
+import { exportProject, type ExportResult } from "#authoring/tools/export.js";
 import { init, InitConflictError } from "#authoring/tools/init.js";
 import {
   MAX_DECISIONS_LIMIT,
@@ -67,6 +71,7 @@ function parse(argv: string[]) {
       "max-decisions": { type: "string" },
       replay: { type: "string" },
       as: { type: "string" },
+      output: { type: "string", short: "o" },
     },
   });
 }
@@ -380,6 +385,8 @@ async function main(argv: string[], cwd: string): Promise<number> {
         return usageError(`--${flag} is only valid for playtest`, command);
     }
   }
+  if (values.output !== undefined && command !== "export")
+    return usageError("--output is only valid for export", command);
   if (command === "help") {
     console.log(USAGE);
     return 0;
@@ -400,6 +407,41 @@ async function main(argv: string[], cwd: string): Promise<number> {
       "Not a ChainCraft project (no chaincraft.yaml found). Run chaincraft init.",
     );
     return 1;
+  } else if (command === "export") {
+    const checked = checkManifest(root, versions);
+    warning = checked.warning;
+    const result: ExportResult = checked.failure ?? exportProject(root);
+    const out = values.output;
+    /** Why the file couldn't be written, if it couldn't. */
+    let problem: string | undefined;
+    if (result.ok && out !== undefined) {
+      const target = resolve(cwd, out);
+      const specDir = resolve(root, SPEC_DIR);
+      if (target === specDir || target.startsWith(specDir + sep)) {
+        problem = `-o must not point inside ${SPEC_DIR}/: the export would be read back as a spec file`;
+      } else {
+        try {
+          writeFileSync(target, result.yaml!);
+        } catch (err) {
+          problem = `could not write ${out}: ${(err as Error).message}`;
+        }
+      }
+    }
+    if (result.ok && !problem) {
+      if (warning) console.error(warning);
+      if (values.json) {
+        const body = out !== undefined ? { output: out } : { document: result.document };
+        console.log(JSON.stringify({ command, ok: true, diagnostics: result.diagnostics, ...body, versions }, null, 2));
+      } else if (out !== undefined) {
+        console.error(`wrote ${out}`);
+      } else {
+        process.stdout.write(result.yaml!);
+      }
+      trace(root, command, 0, result.diagnostics);
+      return 0;
+    }
+    const failed: Diagnostic[] = problem ? [{ severity: "error", code: AuthoringCode.ExportFailed, message: problem }] : [];
+    outcome = { ok: false, diagnostics: [...result.diagnostics, ...failed] };
   } else if (command === "playtest") {
     try {
       ({ outcome, warning } = await runPlaytest(

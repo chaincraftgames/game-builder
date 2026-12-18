@@ -31,6 +31,8 @@ reading internals.
    the spec. Warnings and "not exercised" items are not goals. See
    `npx chaincraft docs guide reading-playtest-output`.
 7. Stop when playtest reports no errors, or when blocked on a decision from the user.
+8. When the user wants to upload the game, run `npx chaincraft export -o game.yaml` and tell
+   them to upload `game.yaml`.
 
 ## Rules
 - Never silence or weaken a validation error or test to make it pass.

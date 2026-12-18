@@ -15,6 +15,7 @@ export const AuthoringCode = {
   InitConflict: "init-conflict",
   InvalidManifest: "invalid-manifest",
   UnknownTopic: "unknown-topic",
+  ExportFailed: "export-failed",
 } as const;
 
 export type AuthoringCode = (typeof AuthoringCode)[keyof typeof AuthoringCode];
