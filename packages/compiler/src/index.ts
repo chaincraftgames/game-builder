@@ -32,3 +32,4 @@ export type {
   GameSession 
 } from '#compiler/assembler/index.js';
 
+export { COMPILER_VERSION } from '#compiler/version.js';
