@@ -294,6 +294,45 @@ describe("validate / compile", () => {
   });
 });
 
+describe("export", () => {
+  beforeEach(() => {
+    cc(["init"]);
+  });
+
+  it("merges every spec file into one document with the manifest's id and engine", () => {
+    const spec = yaml.load(readFileSync(EXAMPLE, "utf8")) as Record<string, unknown>;
+    const [first, ...rest] = Object.keys(spec);
+    writeFileSync(join(dir, "spec", "a.yaml"), yaml.dump({ [first!]: spec[first!] }));
+    writeFileSync(join(dir, "spec", "b.yaml"), yaml.dump(Object.fromEntries(rest.map((k) => [k, spec[k]]))));
+    const r = cc(["export"]);
+    expect(r.status).toBe(0);
+    const doc = yaml.load(r.stdout) as { chaincraft: Record<string, unknown>; spec: unknown };
+    const manifest = yaml.load(readFileSync(join(dir, "chaincraft.yaml"), "utf8")) as Record<string, unknown>;
+    expect(doc.chaincraft).toEqual({ format: 1, id: manifest.id, engine: manifest.engine });
+    expect(doc.spec).toEqual(spec);
+  });
+
+  it("-o writes the file and keeps stdout empty", () => {
+    writeSpec();
+    const r = cc(["export", "-o", "game.yaml"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe("");
+    const doc = yaml.load(readFileSync(join(dir, "game.yaml"), "utf8")) as { spec: Record<string, unknown> };
+    expect(Object.keys(doc.spec)).toContain("flow");
+  });
+
+  it("exits 1 with the loader's diagnostics", () => {
+    writeFileSync(join(dir, "spec", "typo.yaml"), "fow: {}\n");
+    const r = cc(["export"]);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toContain("unknown-module");
+  });
+
+  it("rejects -o on other commands", () => {
+    expect(cc(["validate", "-o", "x.yaml"]).status).toBe(2);
+  });
+});
+
 describe("playtest", () => {
   beforeEach(() => {
     cc(["init"]);

@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { COMMANDS, USAGE, type Command } from "#authoring/commands.js";
 import {
@@ -19,6 +21,7 @@ import {
 } from "#authoring/project.js";
 import { compile, type CompileSummary } from "#authoring/tools/compile.js";
 import { docs } from "#authoring/tools/docs.js";
+import { exportProject } from "#authoring/tools/export.js";
 import { init, InitConflictError } from "#authoring/tools/init.js";
 import {
   MAX_DECISIONS_LIMIT,
@@ -67,6 +70,7 @@ function parse(argv: string[]) {
       "max-decisions": { type: "string" },
       replay: { type: "string" },
       as: { type: "string" },
+      output: { type: "string", short: "o" },
     },
   });
 }
@@ -380,6 +384,8 @@ async function main(argv: string[], cwd: string): Promise<number> {
         return usageError(`--${flag} is only valid for playtest`, command);
     }
   }
+  if (values.output !== undefined && command !== "export")
+    return usageError("--output is only valid for export", command);
   if (command === "help") {
     console.log(USAGE);
     return 0;
@@ -400,6 +406,22 @@ async function main(argv: string[], cwd: string): Promise<number> {
       "Not a ChainCraft project (no chaincraft.yaml found). Run chaincraft init.",
     );
     return 1;
+  } else if (command === "export") {
+    const { failure } = checkManifest(root, versions);
+    const result = failure ?? exportProject(root);
+    if (result.ok && "yaml" in result && result.yaml !== undefined) {
+      if (values.json && values.output === undefined) {
+        console.log(JSON.stringify({ command, ok: true, diagnostics: [], document: result.document, versions }, null, 2));
+      } else if (values.output !== undefined) {
+        writeFileSync(resolve(cwd, values.output), result.yaml);
+        console.error(`wrote ${values.output}`);
+      } else {
+        process.stdout.write(result.yaml);
+      }
+      trace(root, command, 0, []);
+      return 0;
+    }
+    outcome = { ok: false, diagnostics: result.diagnostics };
   } else if (command === "playtest") {
     try {
       ({ outcome, warning } = await runPlaytest(

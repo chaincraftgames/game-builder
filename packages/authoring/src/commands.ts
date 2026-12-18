@@ -4,6 +4,7 @@ export const COMMANDS = [
   "validate",
   "compile",
   "playtest",
+  "export",
   "docs",
   "help",
 ] as const;
@@ -24,6 +25,7 @@ Commands:
                      default 2000; --replay TOKEN replays one game from a diagnostic's repro,
                      using the token's own limit when it ends in -m<limit>;
                      --as P shows that replay as player P saw it, hidden information redacted)
+  export [-o FILE]   Write the whole project as one YAML file for upload (stdout by default)
   docs [topic [arg]] Spec reference and guides; no topic lists them (works outside a project)
   help               Show this message
 
