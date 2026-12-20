@@ -114,3 +114,4 @@ export const ModularGameSpecSchema = z
   .describe("Complete modular game specification. All modules are optional.");
 
 export type ModularGameSpec = z.infer<typeof ModularGameSpecSchema>;
+export { GAMEDEF_VERSION } from "#gamedef/version.js";
